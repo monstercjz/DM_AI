@@ -140,12 +140,14 @@ class BaseStrategy:
             time.sleep(mu)
 
     def _get_next_random_interval(
-            self, base_interval, sigma_factor=0.25, min_interval=1):
+            self, base_interval, sigma_factor=0.25, min_interval=1,
+            max_interval=None):
         """
-        根据基准间隔，使用正态分布计算下一个随机间隔。
+        根据基准间隔，使用正态分布计算下一个随机间隔 (终极形态)。
         :param base_interval: 间隔的平均值 (mu)
         :param sigma_factor: 标准差系数，控制随机离散程度
         :param min_interval: 随机结果的最小下限保护值
+        :param max_interval: (可选) 随机结果的最大上限保护值
         :return: 计算出的随机间隔时间（秒）
         """
         mu = base_interval
@@ -153,7 +155,18 @@ class BaseStrategy:
         # 确保sigma有效，避免random.normalvariate错误
         if sigma <= 0:
             return mu
-        return max(min_interval, random.normalvariate(mu, sigma))
+        
+        # 生成正态分布的随机数
+        delay = random.normalvariate(mu, sigma)
+        
+        # 应用下限保护
+        delay = max(min_interval, delay)
+        
+        # 如果提供了上限，则应用上限保护
+        if max_interval is not None:
+            delay = min(delay, max_interval)
+            
+        return delay
 
     def select_monster(self):
         """【子类必须实现】选择一个怪物作为攻击目标。"""
@@ -421,14 +434,40 @@ class BaseStrategy:
             if self.replenish_status_enabled:
                 self.check_and_replenish_status()
 
-            # 步骤3: 选择怪物 (加入了动态延迟)
+            # 步骤3: 选择怪物 (加入了动态延迟和封顶值)
             if consecutive_selection_fails > 0:
-                # 如果之前选怪失败，增加额外的思考延迟
-                extra_delay = consecutive_selection_fails * 0.5
-                logging.info(
-                    f"连续 {consecutive_selection_fails} 次选怪失败，"
-                    f"额外延迟 {extra_delay:.2f} 秒。")
-                time.sleep(extra_delay)
+                # --- 终极人性化：模拟情绪状态的行为模式 ---
+                max_fails_threshold = 10
+                patience_threshold = 3
+                
+                # 状态判断
+                if consecutive_selection_fails >= max_fails_threshold:
+                    # 状态: 分心 (达到上限)
+                    logging.info(
+                        f"连续选怪失败达到上限 {max_fails_threshold}，进入“分心”模式...")
+                    self._random_sleep(self.delay_range_long)
+                elif consecutive_selection_fails > patience_threshold:
+                    # 状态: 烦躁 (失去耐心)
+                    # 有 15% 的几率出现“反常”的快速尝试
+                    if random.random() < 0.15:
+                        logging.info("“烦躁”状态下出现反常的快速尝试...")
+                        self._random_sleep(self.delay_range_short)
+                    else:
+                        # 大部分情况下，执行二次随机延迟
+                        growth_factor = random.uniform(0.4, 0.8)
+                        mu = consecutive_selection_fails * growth_factor
+                        final_delay = self._get_next_random_interval(
+                            mu, sigma_factor=0.4, min_interval=0.8)
+                        logging.info(
+                            f"“烦躁”状态 (失败{consecutive_selection_fails}次)，"
+                            f"动态延迟 {final_delay:.2f} 秒。")
+                        time.sleep(final_delay)
+                else:
+                    # 状态: 耐心 (刚开始失败)
+                    logging.info(
+                        f"“耐心”状态 (失败{consecutive_selection_fails}次)，"
+                        "执行短时随机延迟。")
+                    self._random_sleep(self.delay_range_short)
 
             logging.info("开始选择怪物...")
             self.select_monster()
