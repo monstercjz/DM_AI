@@ -264,74 +264,101 @@ class BaseStrategy:
             logging.info(f"蓝量不足，按下 '{self.mana_potion_key}' 补充。")
             time.sleep(0.5)
 
-    def get_monster_health(self):
+    def _get_single_bar_health(self, base_x, base_y, y_offset=0):
         """
-        获取怪物血量百分比。
-        通过查找基准图标动态定位血条区域，然后计算血量。
+        计算单条血条的血量百分比。
+        :param base_x: 基准图标的X坐标
+        :param base_y: 基准图标的Y坐标
+        :param y_offset: 当前血条相对于基准偏移的Y轴额外偏移量
+        :return: 单条血条的血量百分比 (0-100)
         """
-        logging.debug("--- 开始计算怪物血量 (动态区域) ---")
-
-        # 1. 查找基准图标
-        x, y = self.dm.find_pic(
-            0, 0, 2000, 2000, self.health_bar_anchor_pic, "000000", 0.9, 0)
-
-        if x == -1 or y == -1:
-            logging.debug(f"未找到基准图标 '{self.health_bar_anchor_pic}'，无法定位血条。")
-            return 0
-        
-        logging.debug(f"找到基准图标 '{self.health_bar_anchor_pic}' at ({x}, {y})")
-
         # 2. 根据偏移和尺寸计算血条的精确搜索区域
-        x1 = x + self.health_bar_offset[0]
-        y1 = y + self.health_bar_offset[1]
+        x1 = base_x + self.health_bar_offset[0]
+        y1 = base_y + self.health_bar_offset[1] + y_offset
         x2 = x1 + self.health_bar_size[0]
         y2 = y1 + self.health_bar_size[1]
-        
-        health_bar_area = (x1, y1, x2, y2)
-        logging.debug(f"动态计算出的血条搜索区域为: {health_bar_area}")
+
+        logging.debug(
+            f"计算单条血条，Y偏移: {y_offset}, 搜索区域: ({x1}, {y1}, {x2}, {y2})")
 
         # 3. 在动态计算出的区域内查找血条颜色
         coords = self.dm.find_color_ex(
             x1, y1, x2, y2, self.monster_health_color, 0.9, 0)
-        logging.debug(f"find_color_ex 返回坐标: {coords}")
 
         if not coords:
-            logging.debug("在动态区域内未找到血条颜色，返回血量 0%。")
+            logging.debug(f"在Y偏移 {y_offset} 处未找到血条颜色，返回血量 0%。")
             return 0
 
         # 4. 解析坐标并计算血量百分比
-        # --- 最终修正坐标解析逻辑 ---
-        # find_color_ex 返回格式为 "x1,x2,x3...|y1,y2,y3..."
-        # 我们只需要处理'|'之前的部分
         x_coords_str = coords.split('|')[0]
-        
-        x_coords = [
-            int(x) for x in x_coords_str.split(',') if x
-        ]
+        x_coords = [int(c) for c in x_coords_str.split(',') if c]
 
         if not x_coords:
-            logging.debug("在坐标字符串中未能解析出有效的X坐标，返回血量 0%。")
+            logging.debug(f"在Y偏移 {y_offset} 处未能解析出有效的X坐标，返回血量 0%。")
             return 0
 
         first_x = min(x_coords)
         last_x = max(x_coords)
-        logging.debug(f"计算出的血条最左侧X坐标: {first_x}, 最右侧X坐标: {last_x}")
-
-        # 使用最严格的物理定义计算当前像素宽度
         current_width = last_x - first_x + 1
-        logging.debug(f"计算出的当前血条像素宽度: {current_width}")
-
         total_width = self.health_bar_size[0]
-        logging.debug(f"配置的血条总宽度 (total_width): {total_width}")
 
         if total_width <= 0:
-            logging.warning("血条总宽度配置错误，无法计算百分比，返回 0%。")
             return 0
-        # 血量百分比计算
+            
         health_percentage = (current_width / total_width) * 100
-        logging.debug(f"最终计算出的血量百分比: {health_percentage:.2f}%")
-        logging.debug("--- 结束计算怪物血量 ---")
+        logging.debug(f"Y偏移 {y_offset} 处计算出的血量: {health_percentage:.2f}%")
         return health_percentage
+
+    def get_monster_health(self):
+        """
+        获取怪物总血量百分比。
+        支持单血条和多血条（最多3条）的怪物。
+        """
+        logging.debug("--- 开始计算怪物总血量 ---")
+
+        # 1. 查找基准图标
+        base_x, base_y = self.dm.find_pic(
+            0, 0, 2000, 2000, self.health_bar_anchor_pic, "000000", 0.9, 0)
+
+        if base_x == -1 or base_y == -1:
+            logging.debug(
+                f"未找到基准图标 '{self.health_bar_anchor_pic}'，无法定位血条。")
+            return 0
+        
+        logging.debug(
+            f"找到基准图标 '{self.health_bar_anchor_pic}' at ({base_x}, {base_y})")
+
+        # Y轴相对偏移量，根据用户反馈，消耗顺序是从下往上（偏移大的先消失）
+        # 所以我们将列表反转，从偏移量最大的开始检查
+        y_offsets = getattr(self, 'health_bar_y_offsets', [0, 6, 12])
+        y_offsets.sort(reverse=True)  # [12, 6, 0] or [6, 0] etc.
+
+        num_bars = len(y_offsets)
+        
+        # 从下往上（偏移从大到小）检查每一根血条
+        for i, offset in enumerate(y_offsets):
+            health = self._get_single_bar_health(base_x, base_y, offset)
+            
+            # 只要找到一根有血的血条，就可以计算总血量并返回
+            if health > 0:
+                # `remaining_bars` 代表包括当前这根在内，还有几根满血条
+                # 例如，3根血条时，检查到最下面一根(i=0)，则总血量是 200 + 当前血量
+                # 检查到中间一根(i=1)，则总血量是 100 + 当前血量
+                remaining_bars = num_bars - 1 - i
+                total_health = (remaining_bars * 100) + health
+                
+                logging.debug(
+                    f"在偏移 {offset} 找到血量 {health:.2f}%。 "
+                    f"剩余血条数: {remaining_bars}。 "
+                    f"总血量: {total_health:.2f}%"
+                )
+                logging.debug("--- 结束计算怪物血量 ---")
+                return total_health
+
+        # 如果所有配置的血条都找不到颜色（血量为0），则返回0
+        logging.debug("所有配置的血条偏移处均未找到血量，返回 0%。")
+        logging.debug("--- 结束计算怪物血量 ---")
+        return 0
 
     def is_monster_owned(self):
         """【待实现】判断怪物归属，防止攻击不属于自己的怪物。"""
@@ -403,6 +430,11 @@ class BaseStrategy:
             last_force_attack_time = attack_start_time
             last_health = self.get_monster_health()
 
+            # 初始化第一次强制攻击的随机间隔
+            base_interval = self.force_attack_interval
+            next_force_attack_interval = random.uniform(
+                base_interval * 0.8, base_interval * 1.2)
+            logging.info("锁定目标，循环攻击开始...")
             while not self.stop_event.is_set():
                 self.pause_event.wait()
                 if self.stop_event.is_set():
@@ -414,8 +446,7 @@ class BaseStrategy:
                 if self.use_skills_enabled:
                     self.use_skills()
 
-                # 2. 检查怪物是否死亡
-                current_health = self.get_monster_health()
+                # 2. 检查怪物是否死亡 (主要通过颜色判断，比血量计算快)
                 if self.is_monster_dead():
                     logging.info("怪物已死亡。")
                     self._random_sleep(self.delay_range_medium)  # 捡物时间
@@ -426,24 +457,37 @@ class BaseStrategy:
                     logging.warning("目标丢失 (可能选中玩家)，停止攻击并重新选择。")
                     break
 
-                # 4. 监控怪物血量是否卡住 (假死)
+                # 4. 监控怪物血量是否卡住 (假死) - 优化后
                 if self.monster_health_stuck_check_enabled:
-                    time_since_attack = time.time() - attack_start_time
-                    if time_since_attack > self.monster_health_stuck_duration:
+                    time_since_check = time.time() - attack_start_time
+                    if time_since_check > self.monster_health_stuck_duration:
+                        log_msg = (f"超过 {self.monster_health_stuck_duration}s，"
+                                   "开始检查血量是否卡住...")
+                        logging.debug(log_msg)
+                        current_health = self.get_monster_health()
                         if abs(current_health - last_health) < 1:
                             logging.warning("怪物血量长时间未变，可能卡住，重新选择目标。")
                             break
                         else:
+                            # 血量有变化，重置计时器和基准血量
+                            log_msg = (f"血量从 {last_health:.2f}% 变为 "
+                                       f"{current_health:.2f}%，重置计时器。")
+                            logging.debug(log_msg)
                             attack_start_time = time.time()
                             last_health = current_health
 
-                # 5. 强制普攻，防止脱战
-                time_since_attack = time.time() - last_force_attack_time
-                if time_since_attack > self.force_attack_interval:
+                # 5. 强制普攻，防止脱战 (已加入随机化)
+                time_since_last_force_attack = (time.time() -
+                                                last_force_attack_time)
+                if time_since_last_force_attack > next_force_attack_interval:
                     logging.info(
-                        f"超过 {self.force_attack_interval} 秒未攻击，执行强制普攻。")
+                        f"超过 {next_force_attack_interval:.2f} 秒未攻击，执行强制普攻。")
                     self.normal_attack()
                     last_force_attack_time = time.time()
+                    # 计算下一次强制攻击的随机间隔
+                    base_interval = self.force_attack_interval
+                    next_force_attack_interval = random.uniform(
+                        base_interval * 0.8, base_interval * 1.2)
 
                 # 6. 攻击中也要检查状态 (如果开关开启)
                 if self.replenish_status_enabled:
