@@ -406,6 +406,7 @@ class BaseStrategy:
         定义了所有策略通用的算法骨架。
         """
         logging.info("启动高级打怪策略...")
+        consecutive_selection_fails = 0  # 初始化连续选怪失败计数器
         while not self.stop_event.is_set():
             self.pause_event.wait()
             if self.stop_event.is_set():
@@ -420,7 +421,15 @@ class BaseStrategy:
             if self.replenish_status_enabled:
                 self.check_and_replenish_status()
 
-            # 步骤3: 选择怪物
+            # 步骤3: 选择怪物 (加入了动态延迟)
+            if consecutive_selection_fails > 0:
+                # 如果之前选怪失败，增加额外的思考延迟
+                extra_delay = consecutive_selection_fails * 0.5
+                logging.info(
+                    f"连续 {consecutive_selection_fails} 次选怪失败，"
+                    f"额外延迟 {extra_delay:.2f} 秒。")
+                time.sleep(extra_delay)
+
             logging.info("开始选择怪物...")
             self.select_monster()
             self._random_sleep(self.delay_range_short)
@@ -430,6 +439,7 @@ class BaseStrategy:
                not self.is_target_monster():
                 logging.info("非目标怪物，重新选择。")
                 self._random_sleep(self.delay_range_medium)
+                consecutive_selection_fails += 1
                 continue
 
             # 步骤5: 判断怪物归属 (如果开关开启)
@@ -437,6 +447,7 @@ class BaseStrategy:
                not self.is_monster_owned():
                 logging.warning("怪物不属于自己，重新选择。")
                 self._random_sleep(self.delay_range_medium)
+                consecutive_selection_fails += 1
                 continue
 
             # 步骤5.5: 备用检查，判断怪物是否存活
@@ -450,8 +461,11 @@ class BaseStrategy:
                 if not self.is_monster_alive():
                     logging.info("备用检查: 怪物已死亡或未存活，重新选择。")
                     self._random_sleep(self.delay_range_medium)
+                    consecutive_selection_fails += 1
                     continue
-
+            
+            # 如果所有检查都通过，说明成功选中目标，清零失败计数器
+            consecutive_selection_fails = 0
             logging.info("锁定目标，开始攻击...")
 
             # 步骤6: 攻击循环
