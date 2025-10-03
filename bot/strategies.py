@@ -430,10 +430,11 @@ class BaseStrategy:
             last_force_attack_time = attack_start_time
             last_health = self.get_monster_health()
 
-            # 初始化第一次强制攻击的随机间隔
-            base_interval = self.force_attack_interval
-            next_force_attack_interval = random.uniform(
-                base_interval * 0.8, base_interval * 1.2)
+            # 初始化第一次强制攻击的随机间隔 (使用正态分布)
+            mu = self.force_attack_interval
+            sigma = mu * 0.25  # 标准差，控制随机的离散程度
+            next_force_attack_interval = max(
+                1, random.normalvariate(mu, sigma))
             logging.info("锁定目标，循环攻击开始...")
             while not self.stop_event.is_set():
                 self.pause_event.wait()
@@ -484,10 +485,11 @@ class BaseStrategy:
                         f"超过 {next_force_attack_interval:.2f} 秒未攻击，执行强制普攻。")
                     self.normal_attack()
                     last_force_attack_time = time.time()
-                    # 计算下一次强制攻击的随机间隔
-                    base_interval = self.force_attack_interval
-                    next_force_attack_interval = random.uniform(
-                        base_interval * 0.8, base_interval * 1.2)
+                    # 计算下一次强制攻击的随机间隔 (使用正态分布)
+                    mu = self.force_attack_interval
+                    sigma = mu * 0.25  # 标准差
+                    next_force_attack_interval = max(
+                        1, random.normalvariate(mu, sigma))
 
                 # 6. 攻击中也要检查状态 (如果开关开启)
                 if self.replenish_status_enabled:
