@@ -117,13 +117,43 @@ class BaseStrategy:
             hs, 'delay_range_long', fallback=(4.5, 6.0))
 
     def _random_sleep(self, delay_range):
-        """根据配置执行随机延迟。"""
+        """
+        根据配置执行随机延迟 (使用正态分布以更好地模拟人类行为)。
+        delay_range (min, max) 被用来计算分布的平均值和标准差。
+        """
+        min_delay, max_delay = delay_range
+        mu = (min_delay + max_delay) / 2  # 平均值
+        
         if self.random_delay_enabled:
-            min_delay, max_delay = delay_range
-            time.sleep(random.uniform(min_delay, max_delay))
+            # 标准差，设为范围跨度的1/4，使约95%的值落在范围内
+            sigma = (max_delay - min_delay) / 4
+            # 确保sigma不是0，避免错误
+            if sigma > 0:
+                delay = random.normalvariate(mu, sigma)
+                # 防止延迟过小或为负数
+                final_delay = max(min_delay / 2, delay)
+                time.sleep(final_delay)
+            else:
+                time.sleep(mu)  # 如果范围无效，则使用平均值
         else:
             # 如果禁用随机化，则使用范围的平均值作为固定延迟
-            time.sleep(sum(delay_range) / 2)
+            time.sleep(mu)
+
+    def _get_next_random_interval(
+            self, base_interval, sigma_factor=0.25, min_interval=1):
+        """
+        根据基准间隔，使用正态分布计算下一个随机间隔。
+        :param base_interval: 间隔的平均值 (mu)
+        :param sigma_factor: 标准差系数，控制随机离散程度
+        :param min_interval: 随机结果的最小下限保护值
+        :return: 计算出的随机间隔时间（秒）
+        """
+        mu = base_interval
+        sigma = mu * sigma_factor
+        # 确保sigma有效，避免random.normalvariate错误
+        if sigma <= 0:
+            return mu
+        return max(min_interval, random.normalvariate(mu, sigma))
 
     def select_monster(self):
         """【子类必须实现】选择一个怪物作为攻击目标。"""
@@ -430,11 +460,15 @@ class BaseStrategy:
             last_force_attack_time = attack_start_time
             last_health = self.get_monster_health()
 
-            # 初始化第一次强制攻击的随机间隔 (使用正态分布)
-            mu = self.force_attack_interval
-            sigma = mu * 0.25  # 标准差，控制随机的离散程度
-            next_force_attack_interval = max(
-                1, random.normalvariate(mu, sigma))
+            # 初始化第一次强制攻击的随机间隔
+            next_force_attack_interval = self._get_next_random_interval(
+                self.force_attack_interval)
+            
+            # 初始化死亡检查计时器
+            last_death_check_time = time.time()
+            # 定义死亡检查的最小间隔（秒），可以设为一个常量或后续加入配置
+            DEATH_CHECK_INTERVAL = 1.5
+
             logging.info("锁定目标，循环攻击开始...")
             while not self.stop_event.is_set():
                 self.pause_event.wait()
@@ -447,11 +481,15 @@ class BaseStrategy:
                 if self.use_skills_enabled:
                     self.use_skills()
 
-                # 2. 检查怪物是否死亡 (主要通过颜色判断，比血量计算快)
-                if self.is_monster_dead():
-                    logging.info("怪物已死亡。")
-                    self._random_sleep(self.delay_range_medium)  # 捡物时间
-                    break
+                # 2. 检查怪物是否死亡 (已加入时间节流阀)
+                time_since_check = time.time() - last_death_check_time
+                if time_since_check > DEATH_CHECK_INTERVAL:
+                    if self.is_monster_dead():
+                        logging.info("怪物已死亡。")
+                        self._random_sleep(self.delay_range_medium)  # 捡物时间
+                        break
+                    # 仅在未死亡时更新计时器，以确保死亡后能跳出
+                    last_death_check_time = time.time()
 
                 # 3. 检查目标是否丢失
                 if self.target_lost_check_enabled and self.is_target_lost():
@@ -485,11 +523,10 @@ class BaseStrategy:
                         f"超过 {next_force_attack_interval:.2f} 秒未攻击，执行强制普攻。")
                     self.normal_attack()
                     last_force_attack_time = time.time()
-                    # 计算下一次强制攻击的随机间隔 (使用正态分布)
-                    mu = self.force_attack_interval
-                    sigma = mu * 0.25  # 标准差
-                    next_force_attack_interval = max(
-                        1, random.normalvariate(mu, sigma))
+                    # 计算下一次强制攻击的随机间隔
+                    next_force_attack_interval = \
+                        self._get_next_random_interval(
+                            self.force_attack_interval)
 
                 # 6. 攻击中也要检查状态 (如果开关开启)
                 if self.replenish_status_enabled:
