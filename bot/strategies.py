@@ -27,7 +27,10 @@ class BaseStrategy:
         self.pause_event = pause_event
         self._load_game_settings()
         # 在基类中初始化 Humanizer，所有子类将自动继承
-        self.humanizer = HumanizedRandomizer(urgency=0.7)
+        avg_rhythm_ms = settings.get_int(
+            'Humanization', 'avg_rhythm_ms', fallback=800
+        )
+        self.humanizer = HumanizedRandomizer(avg_rhythm_ms=avg_rhythm_ms)
 
     def _load_game_settings(self):
         """从 config.ini 加载所有游戏相关的设置。"""
@@ -107,69 +110,6 @@ class BaseStrategy:
             gs, 'force_attack_interval', fallback=5)
         self.monster_alive_check_enabled = s.get_boolean(
             gs, 'monster_alive_check_enabled', fallback=True)
-
-        # --- 加载防封随机化设置 ---
-        hs = 'Humanization'
-        self.random_delay_enabled = s.get_boolean(
-            hs, 'random_delay_enabled', fallback=True)
-        self.delay_range_short = s.get_tuple_float(
-            hs, 'delay_range_short', fallback=(0.4, 0.7))
-        self.delay_range_medium = s.get_tuple_float(
-            hs, 'delay_range_medium', fallback=(0.8, 1.3))
-        self.delay_range_long = s.get_tuple_float(
-            hs, 'delay_range_long', fallback=(4.5, 6.0))
-
-    def _random_sleep(self, delay_range):
-        """
-        根据配置执行随机延迟 (使用正态分布以更好地模拟人类行为)。
-        delay_range (min, max) 被用来计算分布的平均值和标准差。
-        """
-        min_delay, max_delay = delay_range
-        mu = (min_delay + max_delay) / 2  # 平均值
-        
-        if self.random_delay_enabled:
-            # 标准差，设为范围跨度的1/4，使约95%的值落在范围内
-            sigma = (max_delay - min_delay) / 4
-            # 确保sigma不是0，避免错误
-            if sigma > 0:
-                delay = random.normalvariate(mu, sigma)
-                # 防止延迟过小或为负数
-                final_delay = max(min_delay / 2, delay)
-                time.sleep(final_delay)
-            else:
-                time.sleep(mu)  # 如果范围无效，则使用平均值
-        else:
-            # 如果禁用随机化，则使用范围的平均值作为固定延迟
-            time.sleep(mu)
-
-    def _get_next_random_interval(
-            self, base_interval, sigma_factor=0.25, min_interval=1,
-            max_interval=None):
-        """
-        根据基准间隔，使用正态分布计算下一个随机间隔 (终极形态)。
-        :param base_interval: 间隔的平均值 (mu)
-        :param sigma_factor: 标准差系数，控制随机离散程度
-        :param min_interval: 随机结果的最小下限保护值
-        :param max_interval: (可选) 随机结果的最大上限保护值
-        :return: 计算出的随机间隔时间（秒）
-        """
-        mu = base_interval
-        sigma = mu * sigma_factor
-        # 确保sigma有效，避免random.normalvariate错误
-        if sigma <= 0:
-            return mu
-        
-        # 生成正态分布的随机数
-        delay = random.normalvariate(mu, sigma)
-        
-        # 应用下限保护
-        delay = max(min_interval, delay)
-        
-        # 如果提供了上限，则应用上限保护
-        if max_interval is not None:
-            delay = min(delay, max_interval)
-            
-        return delay
 
     def select_monster(self):
         """【子类必须实现】选择一个怪物作为攻击目标。"""
@@ -422,154 +362,131 @@ class BaseStrategy:
         定义了所有策略通用的算法骨架。
         """
         logging.info("启动高级打怪策略...")
-        consecutive_selection_fails = 0  # 初始化连续选怪失败计数器
+        last_action_success = True  # 初始状态假设为成功
         while not self.stop_event.is_set():
             self.pause_event.wait()
             if self.stop_event.is_set():
                 break
 
-            # 步骤1: 判断是否在打怪地图 (如果开关开启)
+            # --- 核心决策循环 ---
+            # 每次循环开始时，都由 Humanizer 决定是否需要延迟或执行特殊操作
+            command = self.humanizer.wait(success=last_action_success)
+            self._handle_mistake_command(command)
+
+            # 步骤1: 判断是否在打怪地图
             if self.check_map_enabled and not self.is_in_combat_map():
-                self._random_sleep(self.delay_range_long)
+                last_action_success = False  # 没在地图，认为是失败操作
                 continue
 
-            # 步骤2: 检查并补充状态 (如果开关开启)
+            # 步骤2: 检查并补充状态
             if self.replenish_status_enabled:
                 self.check_and_replenish_status()
 
-            # 步骤3: 选择怪物 (加入了动态延迟和封顶值)
-            # --- v3.0: 调用外部人性化随机模块 ---
-            if consecutive_selection_fails > 0:
-                logging.info(
-                    f"连续选怪失败 {consecutive_selection_fails} 次，"
-                    "启动人性化延迟...")
-                # 核心调用：将决策交给 Humanizer
-                # 参数 False 代表上一次操作（选怪）是失败的
-                command = self.humanizer.wait(success=False)
-                self._handle_mistake_command(command)
-            else:
-                # 如果上一次是成功的，也需要通知 Humanizer
-                command = self.humanizer.wait(success=True)
-                self._handle_mistake_command(command)
-
+            # 步骤3: 选择怪物
             logging.info("开始选择怪物...")
             self.select_monster()
-            self._random_sleep(self.delay_range_short)
 
-            # 步骤4: 判断是否是目标怪物 (如果开关开启)
-            if self.target_monster_check_enabled and \
-               not self.is_target_monster():
+            # 步骤4: 判断选择结果
+            # 4.1 是否是目标怪物
+            if (self.target_monster_check_enabled and
+                    not self.is_target_monster()):
                 logging.info("非目标怪物，重新选择。")
-                self._random_sleep(self.delay_range_medium)
-                consecutive_selection_fails += 1
+                last_action_success = False
                 continue
 
-            # 步骤5: 判断怪物归属 (如果开关开启)
-            if self.monster_ownership_check_enabled and \
-               not self.is_monster_owned():
+            # 4.2 怪物归属权
+            if (self.monster_ownership_check_enabled and
+                    not self.is_monster_owned()):
                 logging.warning("怪物不属于自己，重新选择。")
-                self._random_sleep(self.delay_range_medium)
-                consecutive_selection_fails += 1
+                last_action_success = False
                 continue
 
-            # 步骤5.5: 备用检查，判断怪物是否存活
-            # 仅当主要检查(目标、归属)被禁用，且此项检查本身被启用时执行
+            # 4.3 备用存活检查
             should_run_backup_check = (
                 self.monster_alive_check_enabled and
                 not self.target_monster_check_enabled and
                 not self.monster_ownership_check_enabled
             )
-            if should_run_backup_check:
-                if not self.is_monster_alive():
-                    logging.info("备用检查: 怪物已死亡或未存活，重新选择。")
-                    self._random_sleep(self.delay_range_medium)
-                    consecutive_selection_fails += 1
-                    continue
-            
-            # 如果所有检查都通过，说明成功选中目标，清零失败计数器
-            consecutive_selection_fails = 0
+            if should_run_backup_check and not self.is_monster_alive():
+                logging.info("备用检查: 怪物已死亡或未存活，重新选择。")
+                last_action_success = False
+                continue
+
+            # 如果所有检查都通过，说明成功选中目标
+            last_action_success = True
             logging.info("锁定目标，开始攻击...")
 
-            # 步骤6: 攻击循环
-            self.normal_attack()  # 首先发起一次攻击
-            attack_start_time = time.time()
-            last_force_attack_time = attack_start_time
-            last_health = self.get_monster_health()
+            # 步骤5: 攻击循环
+            logging.debug("进入攻击循环...")
+            self.attack_loop()
+            logging.debug("...退出攻击循环")
 
-            # 初始化第一次强制攻击的随机间隔
-            next_force_attack_interval = self._get_next_random_interval(
-                self.force_attack_interval)
-            
-            # 初始化死亡检查计时器
-            last_death_check_time = time.time()
-            # 定义死亡检查的最小间隔（秒），可以设为一个常量或后续加入配置
-            DEATH_CHECK_INTERVAL = 1.5
+    def attack_loop(self):
+        """
+        独立的攻击循环，直到怪物死亡或目标丢失。
+        """
+        logging.debug("发起首次攻击...")
+        self.normal_attack()  # 首先发起一次攻击
+        command = self.humanizer.wait(success=True, task_type="attack")
+        self._handle_mistake_command(command)
 
-            logging.info("锁定目标，循环攻击开始...")
-            while not self.stop_event.is_set():
-                self.pause_event.wait()
-                if self.stop_event.is_set():
-                    break
+        attack_start_time = time.time()
+        last_health = self.get_monster_health()
 
-                # --- 战斗循环内的逻辑 (已优化顺序) ---
+        # 使用 Humanizer 的状态来决定是否强制攻击，而不是固定时间
+        force_attack_counter = 0
 
-                # 1. 使用技能
-                if self.use_skills_enabled:
-                    self.use_skills()
+        while not self.stop_event.is_set():
+            self.pause_event.wait()
+            if self.stop_event.is_set():
+                break
 
-                # 2. 检查怪物是否死亡 (已加入时间节流阀)
-                time_since_check = time.time() - last_death_check_time
-                if time_since_check > DEATH_CHECK_INTERVAL:
-                    if self.is_monster_dead():
-                        logging.info("怪物已死亡。")
-                        self._random_sleep(self.delay_range_medium)  # 捡物时间
-                        break
-                    # 仅在未死亡时更新计时器，以确保死亡后能跳出
-                    last_death_check_time = time.time()
+            # 5.1 检查怪物是否死亡
+            logging.debug("检查怪物是否死亡...")
+            if self.is_monster_dead():
+                logging.info("怪物已死亡，结束攻击循环。")
+                self.humanizer.wait(success=True, task_type="combat_end")
+                return
 
-                # 3. 检查目标是否丢失
-                if self.target_lost_check_enabled and self.is_target_lost():
-                    logging.warning("目标丢失 (可能选中玩家)，停止攻击并重新选择。")
-                    break
+            # 5.2 检查目标是否丢失
+            logging.debug("检查目标是否丢失...")
+            if self.target_lost_check_enabled and self.is_target_lost():
+                logging.warning("目标丢失，中断攻击并重新选择。")
+                return
 
-                # 4. 监控怪物血量是否卡住 (假死) - 优化后
-                if self.monster_health_stuck_check_enabled:
-                    time_since_check = time.time() - attack_start_time
-                    if time_since_check > self.monster_health_stuck_duration:
-                        log_msg = (f"超过 {self.monster_health_stuck_duration}s，"
-                                   "开始检查血量是否卡住...")
-                        logging.debug(log_msg)
-                        current_health = self.get_monster_health()
-                        if abs(current_health - last_health) < 1:
-                            logging.warning("怪物血量长时间未变，可能卡住，重新选择目标。")
-                            break
-                        else:
-                            # 血量有变化，重置计时器和基准血量
-                            log_msg = (f"血量从 {last_health:.2f}% 变为 "
-                                       f"{current_health:.2f}%，重置计时器。")
-                            logging.debug(log_msg)
-                            attack_start_time = time.time()
-                            last_health = current_health
+            # 5.3 检查怪物血量是否卡住
+            logging.debug("检查怪物血量是否卡住...")
+            if self.monster_health_stuck_check_enabled:
+                current_health = self.get_monster_health()
+                if abs(current_health - last_health) < 1:
+                    if (time.time() - attack_start_time >
+                            self.monster_health_stuck_duration):
+                        logging.warning(
+                            f"怪物血量在 {self.monster_health_stuck_duration} "
+                            "秒内几乎无变化，放弃目标。"
+                        )
+                        return
+                else:
+                    last_health = current_health
+                    attack_start_time = time.time()
 
-                # 5. 强制普攻，防止脱战 (已加入随机化)
-                time_since_last_force_attack = (time.time() -
-                                                last_force_attack_time)
-                if time_since_last_force_attack > next_force_attack_interval:
-                    logging.info(
-                        f"超过 {next_force_attack_interval:.2f} 秒未攻击，执行强制普攻。")
-                    self.normal_attack()
-                    last_force_attack_time = time.time()
-                    # 计算下一次强制攻击的随机间隔
-                    next_force_attack_interval = \
-                        self._get_next_random_interval(
-                            self.force_attack_interval)
+            # 5.4 攻击/技能决策
+            # 当 Humanizer 处于烦躁或不耐烦状态时，增加攻击频率
+            if self.humanizer.emotion_state in ['frustrated', 'impatient']:
+                force_attack_counter += 1
 
-                # 6. 攻击中也要检查状态 (如果开关开启)
-                if self.replenish_status_enabled:
-                    self.check_and_replenish_status()
+            if force_attack_counter > 3:  # 连续烦躁则强制攻击
+                logging.info("状态不佳，执行强制攻击。")
+                self.normal_attack()
+                force_attack_counter = 0
+            elif self.use_skills_enabled:
+                self.use_skills()
+            else:
+                self.normal_attack()
 
-                # 7. 循环间隔
-                self._random_sleep(self.delay_range_medium)
+            # 5.5 攻击后的等待
+            command = self.humanizer.wait(success=True, task_type="attack")
+            self._handle_mistake_command(command)
 
     def _handle_mistake_command(self, command: dict):
         """处理 Humanizer 返回的失误指令。"""
@@ -577,7 +494,7 @@ class BaseStrategy:
             return
 
         action = command.get('action')
-        logging.info(f"执行失误指令: {action}")
+        logging.warning(f"!! 执行失误指令: {action} !!")
 
         if action == 'wait':
             duration = command.get('duration', 1.0)
@@ -588,11 +505,11 @@ class BaseStrategy:
             offset_x = random.randint(-30, 30)
             offset_y = random.randint(-30, 30)
             self.dm.move_to(x + offset_x, y + offset_y)
-            self._random_sleep(self.delay_range_short)
+            time.sleep(random.uniform(0.2, 0.4))
             self.dm.left_click()
         elif action == 'repeat_last_action':
             # 这里简单地模拟为一次额外的短延迟
-            self._random_sleep(self.delay_range_medium)
+            time.sleep(random.uniform(0.5, 1.0))
 
 
 class KillAndSwitchStrategy(BaseStrategy):
@@ -612,30 +529,13 @@ class KillAndSwitchStrategy(BaseStrategy):
         self.dm.key_press('49')
 
 
-class SimplePullStrategy(BaseStrategy):
-    """策略二：简单拉怪"""
-    def run(self):
-        logging.info("执行策略：简单拉怪 (循环按键 2 和 1)")
-        while not self.stop_event.is_set():
-            self.pause_event.wait()
-            if self.stop_event.is_set():
-                break
-
-            # 按下 '2' 键
-            logging.info("按下按键: 2")
-            self.dm.key_press('50')  # '50' 是数字键 '2' 的虚拟键码
-            self._random_sleep(self.delay_range_short)
-
-            if self.stop_event.is_set():
-                break
-            self.pause_event.wait()
-            if self.stop_event.is_set():
-                break
-
-            # 按下 '1' 键
-            logging.info("按下按键: 1")
-            self.dm.key_press('49')  # '49' 是数字键 '1' 的虚拟键码
-            self._random_sleep(self.delay_range_short)
+class SimplePullStrategy(KillAndSwitchStrategy):
+    """
+    策略二：简单拉怪。
+    这个策略的行为与“打死换怪”完全相同，只是为了在UI中提供一个不同的选项。
+    因此，它直接继承 KillAndSwitchStrategy 即可。
+    """
+    pass
 
 
 class AssistCaptainStrategy(BaseStrategy):
