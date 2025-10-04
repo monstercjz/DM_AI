@@ -3,6 +3,7 @@ import random
 import time
 from core.dm_control import DmController
 from config.config import settings
+from bot.humanizer import HumanizedRandomizer
 """
 本模块定义了所有具体的打怪策略。
 每个策略函数都接收 DmController 的实例和相关的事件对象作为参数。
@@ -25,6 +26,8 @@ class BaseStrategy:
         self.stop_event = stop_event
         self.pause_event = pause_event
         self._load_game_settings()
+        # 在基类中初始化 Humanizer，所有子类将自动继承
+        self.humanizer = HumanizedRandomizer(urgency=0.7)
 
     def _load_game_settings(self):
         """从 config.ini 加载所有游戏相关的设置。"""
@@ -435,39 +438,19 @@ class BaseStrategy:
                 self.check_and_replenish_status()
 
             # 步骤3: 选择怪物 (加入了动态延迟和封顶值)
+            # --- v3.0: 调用外部人性化随机模块 ---
             if consecutive_selection_fails > 0:
-                # --- 终极人性化：模拟情绪状态的行为模式 ---
-                max_fails_threshold = 10
-                patience_threshold = 3
-                
-                # 状态判断
-                if consecutive_selection_fails >= max_fails_threshold:
-                    # 状态: 分心 (达到上限)
-                    logging.info(
-                        f"连续选怪失败达到上限 {max_fails_threshold}，进入“分心”模式...")
-                    self._random_sleep(self.delay_range_long)
-                elif consecutive_selection_fails > patience_threshold:
-                    # 状态: 烦躁 (失去耐心)
-                    # 有 15% 的几率出现“反常”的快速尝试
-                    if random.random() < 0.15:
-                        logging.info("“烦躁”状态下出现反常的快速尝试...")
-                        self._random_sleep(self.delay_range_short)
-                    else:
-                        # 大部分情况下，执行二次随机延迟
-                        growth_factor = random.uniform(0.4, 0.8)
-                        mu = consecutive_selection_fails * growth_factor
-                        final_delay = self._get_next_random_interval(
-                            mu, sigma_factor=0.4, min_interval=0.8)
-                        logging.info(
-                            f"“烦躁”状态 (失败{consecutive_selection_fails}次)，"
-                            f"动态延迟 {final_delay:.2f} 秒。")
-                        time.sleep(final_delay)
-                else:
-                    # 状态: 耐心 (刚开始失败)
-                    logging.info(
-                        f"“耐心”状态 (失败{consecutive_selection_fails}次)，"
-                        "执行短时随机延迟。")
-                    self._random_sleep(self.delay_range_short)
+                logging.info(
+                    f"连续选怪失败 {consecutive_selection_fails} 次，"
+                    "启动人性化延迟...")
+                # 核心调用：将决策交给 Humanizer
+                # 参数 False 代表上一次操作（选怪）是失败的
+                command = self.humanizer.wait(success=False)
+                self._handle_mistake_command(command)
+            else:
+                # 如果上一次是成功的，也需要通知 Humanizer
+                command = self.humanizer.wait(success=True)
+                self._handle_mistake_command(command)
 
             logging.info("开始选择怪物...")
             self.select_monster()
@@ -587,6 +570,29 @@ class BaseStrategy:
 
                 # 7. 循环间隔
                 self._random_sleep(self.delay_range_medium)
+
+    def _handle_mistake_command(self, command: dict):
+        """处理 Humanizer 返回的失误指令。"""
+        if not command or command.get('type') != 'mistake':
+            return
+
+        action = command.get('action')
+        logging.info(f"执行失误指令: {action}")
+
+        if action == 'wait':
+            duration = command.get('duration', 1.0)
+            time.sleep(duration)
+        elif action == 'random_click_nearby':
+            # 在当前鼠标位置附近随机偏移点击
+            x, y = self.dm.get_cursor_pos()
+            offset_x = random.randint(-30, 30)
+            offset_y = random.randint(-30, 30)
+            self.dm.move_to(x + offset_x, y + offset_y)
+            self._random_sleep(self.delay_range_short)
+            self.dm.left_click()
+        elif action == 'repeat_last_action':
+            # 这里简单地模拟为一次额外的短延迟
+            self._random_sleep(self.delay_range_medium)
 
 
 class KillAndSwitchStrategy(BaseStrategy):
