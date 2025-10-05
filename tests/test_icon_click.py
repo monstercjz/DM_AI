@@ -23,25 +23,28 @@ class MonsterHealthTest:
 
     def run_test(self):
         """
-        运行怪物血量百分比测试。
-        直接调用已集成了动态区域定位功能的 get_monster_health 方法。
+        测试 BaseStrategy 中的 has_red_name_monster 方法。
         """
         if not self.dm.is_valid():
             return False
 
-        print("\n--- 开始测试 get_monster_health (已集成动态定位) ---")
+        print("\n--- 开始测试 has_red_name_monster 方法 ---")
 
-        # 直接调用函数，所有复杂的定位和计算逻辑都已封装在内
-        health = self.strategy.get_monster_health()
-        
+        # 直接调用新添加的功能函数，它现在会在内部获取窗口角点坐标
+        has_monster = self.strategy.has_red_name_monster()
+
         # 打印结果
-        if health is not None:
-            print(f"测试结果: 当前怪物血量为 {health:.2f}%")
+        if has_monster:
+            print("测试成功: 在指定区域内找到红名怪物。")
+            logging.info("测试成功: 在指定区域内找到红名怪物。")
+            success = True
         else:
-            print("测试失败: 未能获取到怪物血量。")
-            
+            print("测试结果: 在指定区域内未找到红名怪物。")
+            logging.info("测试结果: 在指定区域内未找到红名怪物。")
+            success = False
+
         print("--- 测试结束 ---\n")
-        return health is not None
+        return success
 
 
 if __name__ == "__main__":

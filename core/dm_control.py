@@ -2,6 +2,7 @@ import win32com.client
 import os
 import ctypes
 import win32gui
+import logging  # 导入 logging 模块
 from utils.path_helper import get_project_root
 
 
@@ -129,6 +130,12 @@ class DmController:
         if ret == 1:
             self.hwnd = hwnd
             print(f"窗口绑定成功 (HWND: {hwnd})")
+            # 自动设置真实模拟参数
+            self.set_keypad_delay("normal", 50)
+            self.set_mouse_delay("normal", 30)
+            self.enable_real_mouse(2, 10, 2)  # 随机曲线, 10ms间隔, 2px步长
+            self.enable_real_keypad(1)
+            print("已自动设置键盘和鼠标真实模拟参数。")
             return True
         else:
             last_error = self.dm.GetLastError()
@@ -158,6 +165,12 @@ class DmController:
         if ret == 1:
             self.hwnd = hwnd
             print(f"窗口绑定成功 (HWND: {hwnd})")
+            # 自动设置真实模拟参数
+            self.set_keypad_delay(keypad, 50)  # 使用传入的keypad类型
+            self.set_mouse_delay(mouse, 30)    # 使用传入的mouse类型
+            self.enable_real_mouse(2, 10, 2)  # 随机曲线, 10ms间隔, 2px步长
+            self.enable_real_keypad(1)
+            print("已自动设置键盘和鼠标真实模拟参数。")
             return 1
         else:
             last_error = self.dm.GetLastError()
@@ -321,6 +334,35 @@ class DmController:
         ret = self.dm.FindStr(x1, y1, x2, y2, string, color_format, sim)
         return ret[1], ret[2]
 
+    def ocr(self, x1, y1, x2, y2, color_format, sim):
+        """
+        在指定区域内识别字符串。
+        Args:
+            x1, y1, x2, y2 (int): 查找区域的左上角和右下角坐标。
+            color_format (str): 颜色格式串。
+            sim (float): 相似度，0.1 到 1.0 之间。
+        Returns:
+            str: 识别到的字符串，失败返回空字符串。
+        """
+        if not self.is_valid():
+            return ""
+        return self.dm.Ocr(x1, y1, x2, y2, color_format, sim)
+
+    def ocr_ex(self, x1, y1, x2, y2, color_format, sim):
+        """
+        在指定区域内识别字符串，并返回每个字符的坐标。
+        Args:
+            x1, y1, x2, y2 (int): 查找区域的左上角和右下角坐标。
+            color_format (str): 颜色格式串。
+            sim (float): 相似度，0.1 到 1.0 之间。
+        Returns:
+            str: 识别到的字符串信息，格式为 "字符0$x0$y0|...|字符n$xn$yn"。
+                 失败返回空字符串。
+        """
+        if not self.is_valid():
+            return ""
+        return self.dm.OcrEx(x1, y1, x2, y2, color_format, sim)
+
     def cmp_color(self, x, y, color, sim):
         """
         比较指定坐标点(x,y)的颜色。
@@ -363,6 +405,32 @@ class DmController:
         if not self.is_valid():
             return ""
         return self.dm.FindColorEx(x1, y1, x2, y2, color, sim, dir)
+
+    def find_color(self, x1, y1, x2, y2, color, sim, dir):
+        """
+        查找指定区域内的颜色。
+        Args:
+            x1, y1, x2, y2 (int): 区域的左上和右下坐标。
+            color (str): 颜色格式 "RRGGBB-DRDGDB"，支持多色和反色模式。
+            sim (float): 相似度，取值范围0.1-1.0。
+            dir (int): 查找方向。
+        Returns:
+            tuple: (found, x, y)，found为True表示找到，x, y为坐标；否则found为False，x, y为-1。
+        """
+        if not self.is_valid():
+            return False, -1, -1
+        
+        # 大漠插件的FindColor返回0表示没找到，1表示找到，并通过intX, intY返回坐标
+        # win32com.client 会将 intX, intY 作为返回值的额外元素
+        ret = self.dm.FindColor(x1, y1, x2, y2, color, sim, dir)
+
+        if isinstance(ret, int) and ret == 0:  # 没找到
+            return False, -1, -1
+        elif isinstance(ret, tuple) and len(ret) == 3:  # 找到，返回 (result, x, y)
+            return True, ret[1], ret[2]
+        else:
+            logging.warning(f"FindColor返回了未知格式: {ret}")
+            return False, -1, -1
 
     def enable_keypad_msg(self, enable):
         """

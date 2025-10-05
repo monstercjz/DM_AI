@@ -110,6 +110,28 @@ class BaseStrategy:
             gs, 'force_attack_interval', fallback=5)
         self.monster_alive_check_enabled = s.get_boolean(
             gs, 'monster_alive_check_enabled', fallback=True)
+        
+        # --- 新增：窗口定位图片 ---
+        self.window_bottom_left_pic = s.get(
+            gs, 'window_bottom_left_pic', fallback='左下角_16.bmp')
+        self.window_top_right_pic = s.get(
+            gs, 'window_top_right_pic', fallback='右上角_16.bmp')
+        self.window_top_left_pic = s.get(
+            gs, 'window_top_left_pic', fallback='左上角_16.bmp')  # 新增左上角定位图片
+
+        # --- 新增：玩家坐标识别配置 ---
+        self.coords_offset = s.get_tuple_int(
+            gs, 'coords_offset', fallback=(-38, -26))
+        self.coords_x_size = s.get_tuple_int(
+            gs, 'coords_x_size', fallback=(78, 10))
+        self.coords_y_size = s.get_tuple_int(
+            gs, 'coords_y_size', fallback=(45, 10))
+        self.coords_color = s.get(
+            gs, 'coords_color', fallback='ffff73-000000')
+        
+        # 新增：红名怪物颜色配置
+        self.red_monster_color = s.get(
+            gs, 'red_monster_color', fallback='FF0000-000000')
 
     def select_monster(self):
         """【子类必须实现】选择一个怪物作为攻击目标。"""
@@ -356,9 +378,151 @@ class BaseStrategy:
         # 默认返回False，表示目标未丢失，需要后续实现具体逻辑
         return False
 
+    def get_window_bottom_left_corner(self):
+        """
+        通过查找配置的图片来定位窗口的左下角坐标。
+        :return: (x, y) 坐标元组，如果找不到则返回 (None, None)。
+        """
+        x, y = self.dm.find_pic(
+            0, 0, 2000, 2000, self.window_bottom_left_pic, "000000", 0.9, 0)
+
+        if x != -1 and y != -1:
+            logging.info(
+                f"找到窗口左下角 '{self.window_bottom_left_pic}' at ({x}, {y})")
+            return x, y
+        else:
+            logging.warning(
+                f"未能找到窗口左下角图片 '{self.window_bottom_left_pic}'。")
+            return None, None
+
+    def get_window_top_right_corner(self):
+        """
+        通过查找配置的图片来定位窗口的右上角坐标。
+        :return: (x, y) 坐标元组，如果找不到则返回 (None, None)。
+        """
+        x, y = self.dm.find_pic(
+            0, 0, 2000, 2000, self.window_top_right_pic, "000000", 0.9, 0)
+
+        if x != -1 and y != -1:
+            logging.info(
+                f"找到窗口右上角 '{self.window_top_right_pic}' at ({x}, {y})")
+            return x, y
+        else:
+            logging.warning(
+                f"未能找到窗口右上角图片 '{self.window_top_right_pic}'。")
+            return None, None
+
+    def get_window_top_left_corner(self):
+        """
+        通过查找配置的图片来定位窗口的左上角坐标。
+        :return: (x, y) 坐标元组，如果找不到则返回 (None, None)。
+        """
+        x, y = self.dm.find_pic(
+            0, 0, 2000, 2000, self.window_top_left_pic, "000000", 0.9, 0)
+
+        if x != -1 and y != -1:
+            logging.info(
+                f"找到窗口左上角 '{self.window_top_left_pic}' at ({x}, {y})")
+            return x, y
+        else:
+            logging.warning(
+                f"未能找到窗口左上角图片 '{self.window_top_left_pic}'。")
+            return None, None
+
+    def get_player_coords(self):
+        """
+        获取玩家当前在游戏内的X和Y坐标。
+        通过动态定位和区域OCR实现。
+        :return: (x, y) 坐标元组。如果识别失败，值为None。
+        """
+        base_x, base_y = self.get_window_top_right_corner()
+        if base_x is None:
+            logging.error("获取玩家坐标失败: 未能找到基准图标。")
+            return None, None
+
+        # 计算X坐标区域
+        x1_x = base_x + self.coords_offset[0]
+        y1_x = base_y + self.coords_offset[1]
+        x2_x = x1_x + self.coords_x_size[0]
+        y2_x = y1_x + self.coords_x_size[1]
+        
+        # 计算Y坐标区域
+        x1_y = x2_x
+        y1_y = y1_x
+        x2_y = x1_y + self.coords_y_size[0]
+        y2_y = y2_x
+
+        # 识别坐标
+        try:
+            recognized_x = self.dm.ocr(
+                x1_x, y1_x, x2_x, y2_x, self.coords_color, 0.9)
+            recognized_y = self.dm.ocr(
+                x1_y, y1_y, x2_y, y2_y, self.coords_color, 0.9)
+
+            # 清理并转换识别结果
+            x_val = int(recognized_x) if recognized_x else None
+            y_val = int(recognized_y) if recognized_y else None
+            
+            if x_val is not None and y_val is not None:
+                logging.info(f"成功获取玩家坐标: ({x_val}, {y_val})")
+            return x_val, y_val
+        except ValueError:
+            logging.error(
+                f"坐标OCR识别结果转换失败: X='{recognized_x}', Y='{recognized_y}'")
+            return None, None
+        except Exception as e:
+            logging.error(f"获取玩家坐标时发生未知错误: {e}")
+            return None, None
+
+    def has_red_name_monster(self):
+        """
+        判断游戏某个区域内是否有红名怪物。
+        区域坐标根据窗口的左上角、右上角和左下角坐标以及固定偏移量计算。
+        Returns:
+            bool: 如果找到红名怪物返回 True，否则返回 False。
+        """
+        # 获取窗口的角点坐标
+        top_left_corner = self.get_window_top_left_corner()
+        top_right_corner = self.get_window_top_right_corner()
+        bottom_left_corner = self.get_window_bottom_left_corner()
+
+        if (top_left_corner is None or top_right_corner is None or
+                bottom_left_corner is None):
+            logging.warning("未能获取到完整的窗口角点坐标，无法判断红名怪物。")
+            return False
+
+        top_left_x, top_left_y = top_left_corner
+        top_right_x, _ = top_right_corner  # 右上角的Y坐标与左上角相同，但这里不需要
+        _, bottom_left_y = bottom_left_corner  # 左下角的X坐标与左上角相同，但这里不需要
+
+        # 计算搜索区域
+        search_x1 = top_left_x + 175
+        search_y1 = top_left_y + 28
+        search_x2 = top_right_x - 44
+        search_y2 = bottom_left_y - 66
+
+        logging.debug(
+            f"在区域 ({search_x1}, {search_y1}, {search_x2}, {search_y2}) "
+            f"查找红名怪物，颜色: {self.red_monster_color}"
+        )
+
+        # 使用 find_color 查找红名怪物的颜色
+        # dir 参数设置为 0 (从左到右,从上到下)
+        found, x, y = self.dm.find_color(
+            search_x1, search_y1, search_x2, search_y2,
+            self.red_monster_color, 0.9, 0
+        )
+
+        if found:
+            logging.info(f"在区域内找到红名怪物，坐标: ({x}, {y})")
+            return True
+        else:
+            logging.debug("在区域内未找到红名怪物。")
+            return False
+
     def run(self):
         """
-        执行完整的智能打怪循环 (模板方法)。
+        执行完整的智能打-怪循环 (模板方法)。
         定义了所有策略通用的算法骨架。
         """
         logging.info("启动高级打怪策略...")
