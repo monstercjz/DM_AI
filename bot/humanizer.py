@@ -30,6 +30,8 @@ class HumanizedRandomizer:
 
         # --- 2. 核心人格与状态初始化 (Core Personality & State) ---
         self._initialize_personality_and_states(avg_rhythm_ms)
+        self.attention_cycle_length = random.uniform(4500, 6300)  # 75~105 分钟
+        self.last_delay = 0.5  # 初始化延迟平滑因子
 
         # --- 3. 高级功能模块初始化 (Advanced Modules) ---
         self._initialize_advanced_modules(custom_mistakes)
@@ -46,27 +48,35 @@ class HumanizedRandomizer:
         # --- v3.6: 生物钟 (Internal Clock) ---
         # 用正弦函数模拟约90分钟（5400秒）的注意力周期性波动。
         elapsed = time.time() - self.start_time
-        attention_cycle = (elapsed % 5400) / 5400  # 归一化到 [0, 1]
+        attention_cycle = ((elapsed % self.attention_cycle_length) /
+                           self.attention_cycle_length)  # 归一化到 [0, 1]
+        # 加入相位噪声
+        phase_noise = random.uniform(-0.2, 0.2)
         # 注意力在基础值上增加一个正弦波动，模拟自然的精力起伏
-        attention_bonus = 0.1 * math.sin(2 * math.pi * attention_cycle)
-        self.focus = min(1.0, self.focus + attention_bonus * 0.01)
+        attention_bonus = (random.uniform(0.05, 0.15) *
+                           math.sin(2 * math.pi *
+                                    (attention_cycle + phase_noise)))
+        self.focus = min(1.0, self.focus + attention_bonus *
+                         random.uniform(0.005, 0.015))
 
         # --- v3.5: 环境干扰 ---
         if (self.action_count > 0 and
                 self.action_count % self.env_update_cycle == 0):
-            # 10%的概率触发一次“突发干扰”（如噪音、消息提醒）。
-            if random.random() < 0.1:
+            # 概率触发一次“突发干扰”（如噪音、消息提醒）。
+            if random.random() < random.uniform(0.05, 0.15):
                 self.env_disturbance = random.uniform(0.4, 0.8)
                 print(f"[Humanizer] 环境干扰：突发干扰 (等级 {self.env_disturbance:.1f})")
             else:
                 # 在无突发事件时，环境干扰会随时间逐渐消退（半衰期衰减）。
-                self.env_disturbance = max(0.0, self.env_disturbance * 0.7)
+                self.env_disturbance = max(0.0, self.env_disturbance *
+                                           random.uniform(0.6, 0.8))
         
         # 环境干扰会实时影响专注度。
         # 干扰越强，专注度越容易下降。
-        focus_decay = self.env_disturbance * 0.05  # 干扰对专注度的影响系数
+        focus_decay = (self.env_disturbance *
+                       random.uniform(0.03, 0.07))  # 干扰对专注度的影响系数
         self.focus -= focus_decay
-        self.focus = max(0.1, self.focus)
+        self.focus = max(random.uniform(0.05, 0.15), self.focus)
 
     def _update_physiology(self):
         """
@@ -124,23 +134,31 @@ class HumanizedRandomizer:
             self.consecutive_successes += 1
             self.consecutive_failures = 0
             # 连续成功会提升专注度和耐心。
-            self.focus += random.uniform(0.01, 0.03) * self.learning_rate
-            self.patience += random.uniform(0.01, 0.02) * self.learning_rate
+            if random.random() < random.uniform(0.8, 1.0):  # 80%-100% 概率提升专注度
+                self.focus += random.uniform(0.01, 0.03) * self.learning_rate
+            if random.random() < random.uniform(0.8, 1.0):  # 80%-100% 概率提升耐心
+                self.patience += (random.uniform(0.01, 0.02) *
+                                  self.learning_rate)
             # v3.6: 成功还会缓慢提升技能等级
-            self.skill_level = min(1.0, self.skill_level + 0.001)
+            self.skill_level = min(1.0, self.skill_level +
+                                   random.uniform(0.0005, 0.002))  # 原始值 0.001
         else:
             self.consecutive_failures += 1
             self.consecutive_successes = 0
             # 连续失败会大幅降低专注度和耐心。
-            self.focus -= random.uniform(0.03, 0.06) * self.learning_rate
-            self.patience -= random.uniform(0.05, 0.1) * self.learning_rate
+            if random.random() < random.uniform(0.8, 1.0):  # 80%-100% 概率降低专注度
+                self.focus -= random.uniform(0.03, 0.06) * self.learning_rate
+            if random.random() < random.uniform(0.8, 1.0):  # 80%-100% 概率降低耐心
+                self.patience -= random.uniform(0.05, 0.1) * self.learning_rate
     
             # v3.6: 根据短期记忆调整专注度 (心流效应)
-            is_flow_state = (len(self.short_term_memory) == 5 and
+            is_flow_state = (len(self.short_term_memory) ==
+                             random.randint(3, 7) and  # 原始值 5
                              len(set(self.short_term_memory)) == 1)
             if is_flow_state:
                 # 如果最近5次操作都是同一类型，则进入心流，专注度微升
-                self.focus = min(1.0, self.focus + 0.01)
+                self.focus = min(1.0, self.focus +
+                                 random.uniform(0.005, 0.015))  # 原始值 0.01
     
             # --- 更新情绪状态机 (v3.5: 引入情绪惯性) ---
             self.emotion_inertia -= 1  # 每一步都减少惯性，为情绪切换做准备
@@ -155,16 +173,16 @@ class HumanizedRandomizer:
         new_emotion = self.emotion_state
         if self.consecutive_successes > excited_threshold:
             new_emotion = 'excited'
-            self.emotion_inertia = 3
+            self.emotion_inertia = random.randint(2, 4)  # 原始值 3
         elif self.consecutive_failures > frustrated_threshold:
             new_emotion = 'frustrated'
-            self.emotion_inertia = 4
-        elif self.consecutive_failures > 3:
+            self.emotion_inertia = random.randint(3, 5)  # 原始值 4
+        elif self.consecutive_failures > random.randint(2, 4):  # 原始值 3
             new_emotion = 'impatient'
-            self.emotion_inertia = 2
-        elif self.consecutive_successes > 3:
+            self.emotion_inertia = random.randint(1, 3)  # 原始值 2
+        elif self.consecutive_successes > random.randint(2, 4):  # 原始值 3
             new_emotion = 'calm'
-            self.emotion_inertia = 1
+            self.emotion_inertia = random.randint(0, 2)  # 原始值 1
 
         # 如果情绪发生变化，则记录关键转变日志
         if new_emotion != self.emotion_state:
@@ -194,13 +212,20 @@ class HumanizedRandomizer:
         # v3.6: 任务上下文影响延迟系数
         task_type = (self.short_term_memory[-1] if self.short_term_memory
                      else "default")
-        task_delay_factors = {"default": 1.0, "click": 0.9, "input": 1.2}
-        task_factor = task_delay_factors.get(task_type, 1.0)
+        task_delay_factors = {
+            "default": random.uniform(0.9, 1.1),  # 原始值 1.0
+            "click": random.uniform(0.8, 1.0),  # 原始值 0.9
+            "input": random.uniform(1.1, 1.3)  # 原始值 1.2
+        }
+        task_factor = task_delay_factors.get(task_type,
+                                             random.uniform(0.9, 1.1))
 
         # 基础延迟由外部设定的“紧迫感”决定，是所有计算的基准。
-        base_delay = 1.5 / self.urgency * task_factor
+        base_delay = (random.uniform(1.2, 1.8) / self.urgency *
+                      task_factor)  # 原始值 1.5
         # v3.6: 技能等级会降低基础延迟，模拟“熟能生巧”
-        skill_factor = 1.0 - self.skill_level * 0.3  # 最高可降低30%的基础延迟
+        skill_factor = (1.0 - self.skill_level *
+                        random.uniform(0.2, 0.4))  # 原始值 0.3
         effective_base_delay = base_delay * skill_factor
         # 精力是影响所有状态的基础因子。
         energy_factor = 1 / self.energy
@@ -208,46 +233,57 @@ class HumanizedRandomizer:
         delay_type = "Unknown"
         if self.emotion_state == 'excited':
             # 【兴奋状态】: 延迟更短、波动更小，模拟“熟练操作”的流畅感。
-            delay = effective_base_delay * random.uniform(0.4, 0.8) * 0.9
+            delay = (effective_base_delay * random.uniform(0.4, 0.8) *
+                     random.uniform(0.8, 1.0))  # 原始值 0.9
             delay_type = "Fast & Smooth"
 
         elif self.emotion_state == 'frustrated':
             # 【烦躁状态】: 行为完全混沌，无规律可循。
             # 延迟时间在极小值（模拟烦躁乱点）和极大值（模拟放弃长考）之间随机选择。
             delay = random.choice([
-                random.uniform(0.02, 0.15),  # 极快的胡乱点击 (参考真实按键数据)
-                random.uniform(effective_base_delay * 1.5,
-                               effective_base_delay * 3.0)
+                random.uniform(0.01, 0.2),  # 极快的胡乱点击 (参考真实按键数据),
+                random.uniform(effective_base_delay *
+                               random.uniform(1.2, 3.5),  # 原始值 1.5
+                               effective_base_delay *
+                               random.uniform(1.2, 3.5))  # 原始值 3.0
             ])
             delay_type = "Chaotic"
 
         elif self.emotion_state == 'impatient':
             # 【不耐烦状态】: 行为不稳定，节奏时快时慢。
             # 延迟时间在基础值附近的一个较大范围内随机波动。
-            delay = effective_base_delay * random.uniform(0.5, 1.8)
+            delay = (effective_base_delay *
+                     random.uniform(0.4, 2.0))  # 原始值 0.5, 1.8
             delay_type = "Unstable"
 
         else:  # 'calm'
             # 【冷静状态 v3.6: 混合分布延迟】
             # 模拟人类在稳定状态下，行为仍存在多种模式的混合。
             r = random.random()
-            if r < 0.7:  # 70% 的概率执行常规操作
+            if r < random.uniform(0.6, 0.8):  # 概率执行常规操作, 原始值 0.7
                 delay = (effective_base_delay *
                          energy_factor *
-                         random.uniform(0.7, 1.6))
+                         random.uniform(0.6, 1.8))  # 原始值 0.7, 1.6
                 delay_type = "Stable"
-            elif r < 0.9:  # 20% 的概率出现快速连点
-                delay = random.uniform(0.1, 0.3)
+            elif r < random.uniform(0.8, 0.95):  # 概率出现快速连点, 原始值 0.9
+                delay = random.uniform(0.05, 0.4)  # 原始值 0.1, 0.3
                 delay_type = "Quick Burst"
-            else:  # 10% 的概率进入长思考
-                delay = random.uniform(2.0, 8.0)
-                delay_type = "Long Pause"
+            else:  # 概率进入长思考
+                delay = 2.0 + random.expovariate(1.0 / 2.0)  # 均值约 4s，长尾
+                delay = min(delay, 15.0)  # 设上限防止极端值
+                delay_type = "Long Pause (Exp)"
 
         # 在选定的行为模式基础上，再加入一次正态分布的随机扰动，使结果更自然。
-        final_delay = random.normalvariate(delay, delay * 0.25)
+        raw_delay = delay  # 原始计算结果
+        smoothed_delay = (0.7 * raw_delay +
+                          0.3 * self.last_delay)  # 引入延迟平滑因子
+        self.last_delay = smoothed_delay  # 更新 last_delay
+        final_delay = random.normalvariate(
+            smoothed_delay, smoothed_delay * random.uniform(0.15, 0.35))  # 原始值 0.25
 
         # 保证一个绝对的最小延迟，防止出现0或负值。
-        return max(0.02, final_delay), delay_type
+        return (max(random.uniform(0.01, 0.03), final_delay),
+                delay_type)  # 原始值 0.02
 
     def _consider_macro_behavior(self):
         """
@@ -263,36 +299,49 @@ class HumanizedRandomizer:
         """
         # --- 1. 被动走神 (由状态触发) ---
         break_probability = 0.0
-        if self.fatigue > 0.8 or self.focus < 0.2:
-            break_probability = (self.fatigue - 0.7) + (0.3 - self.focus)
+        if (self.fatigue > random.uniform(0.7, 0.9) or  # 原始值 0.8
+                self.focus < random.uniform(0.1, 0.3)):  # 原始值 0.2
+            break_probability = (self.fatigue -
+                                 random.uniform(0.6, 0.8) +  # 原始值 0.7
+                                 (random.uniform(0.2, 0.4) -
+                                  self.focus))  # 原始值 0.3
 
         if random.random() < break_probability:
-            rest_duration = random.uniform(5, 20) * (1 + self.fatigue)
+            rest_duration = (random.uniform(3, 25) *
+                             (1 + self.fatigue))  # 原始值 5, 20
             log_msg = (f"[Humanizer] !! 特殊行为: 被动走神 (状态不佳)，"
                        f"暂停 {rest_duration:.2f} 秒 !!")
             print(log_msg)
             time.sleep(rest_duration)
             # “走神”后的状态恢复效果一般
-            self.energy = min(1.0, self.energy + 0.3)
-            self.fatigue = max(0.0, self.fatigue - 0.2)
-            self.focus = min(1.0, self.focus + 0.2)
-            self.patience = min(1.0, self.patience + 0.3)
+            self.energy = min(1.0, self.energy +
+                              random.uniform(0.2, 0.4))  # 原始值 0.3
+            self.fatigue = max(0.0, self.fatigue -
+                               random.uniform(0.1, 0.3))  # 原始值 0.2
+            self.focus = min(1.0, self.focus +
+                             random.uniform(0.1, 0.3))  # 原始值 0.2
+            self.patience = min(1.0, self.patience +
+                                random.uniform(0.2, 0.4))  # 原始值 0.3
             return  # 执行了被动走神后，不再判断主动休息
 
         # --- 2. 主动休息 (由任务时长触发) ---
         elapsed_time = time.time() - self.task_start_time
         if elapsed_time > self.active_rest_interval:
-            rest_duration = random.uniform(20, 60)  # 主动休息时间更长
+            rest_duration = random.uniform(15, 75)  # 主动休息时间更长, 原始值 20, 60
             log_msg = (f"[Humanizer] !! 特殊行为: 主动休息 "
                        f"(连续操作 {elapsed_time//60:.0f} 分钟)，"
                        f"暂停 {rest_duration:.0f} 秒 !!")
             print(log_msg)
             time.sleep(rest_duration)
             # 主动休息后，状态恢复更彻底
-            self.energy = min(1.0, self.energy + 0.8)
-            self.fatigue = max(0.0, self.fatigue - 0.7)
-            self.focus = min(1.0, self.focus + 0.5)
-            self.patience = min(1.0, self.patience + 0.6)
+            self.energy = min(1.0, self.energy +
+                              random.uniform(0.7, 0.9))  # 原始值 0.8
+            self.fatigue = max(0.0, self.fatigue -
+                               random.uniform(0.6, 0.8))  # 原始值 0.7
+            self.focus = min(1.0, self.focus +
+                             random.uniform(0.4, 0.6))  # 原始值 0.5
+            self.patience = min(1.0, self.patience +
+                                random.uniform(0.5, 0.7))  # 原始值 0.6
             # 重置计时器和下次休息的间隔
             self.task_start_time = time.time()
             self.active_rest_interval = random.uniform(
@@ -309,18 +358,18 @@ class HumanizedRandomizer:
         **影响因素:**
         - (无直接影响，仅执行 time.sleep)
         """
-        if random.random() < 0.005:  # 0.5% 的极低概率
+        if random.random() < random.uniform(0.001, 0.01):  # 原始值 0.005
             mutation_type = random.choice(['short_glitch', 'long_pause'])
             if mutation_type == 'short_glitch':
                 # 模拟一次非常短暂的卡顿。
-                delay = random.uniform(0.1, 0.2)
+                delay = random.uniform(0.05, 0.3)  # 原始值 0.1, 0.2
                 log_msg = (f"[Humanizer] !! 特殊行为: 行为突变 (短时故障)，"
                            f"额外延迟 {delay:.2f} 秒 !!")
                 print(log_msg)
                 time.sleep(delay)
             else:
                 # 模拟一次意料之外的较长暂停。
-                delay = random.uniform(3, 7)
+                delay = random.uniform(2, 10)  # 原始值 3, 7
                 log_msg = (f"[Humanizer] !! 特殊行为: 行为突变 (意外长暂停)，"
                            f"额外延迟 {delay:.2f} 秒 !!")
                 print(log_msg)
@@ -375,7 +424,10 @@ class HumanizedRandomizer:
             return self._generate_mistake_command()
 
         # 长期运行时，缓慢改变“人格”，防止行为模式固化
-        if self.action_count % random.randint(900, 1100) == 0:
+        if (self.action_count %
+                random.randint(random.randint(800, 1000),
+                               random.randint(1000, 1200)) == 0):
+            # 原始值 900, 1100
             self._evolve_personality()
 
         # v3.6: 极小概率触发“探索”行为
@@ -399,17 +451,24 @@ class HumanizedRandomizer:
         """
         print("[Humanizer] !! 特殊行为: 模型演化 (人格特质漂移) !!")
         drift = random.uniform(-0.05, 0.05)
-        self.learning_rate = max(0.5, min(1.5, self.learning_rate + drift))
+        self.learning_rate = max(random.uniform(0.4, 0.6),  # 原始值 0.5
+                                 min(random.uniform(1.4, 1.6),  # 原始值 1.5
+                                     self.learning_rate + drift))
 
         drift = random.uniform(-0.05, 0.05)
-        self.fatigue_factor = max(0.5, min(1.5, self.fatigue_factor + drift))
+        self.fatigue_factor = max(random.uniform(0.4, 0.6),  # 原始值 0.5
+                                  min(random.uniform(1.4, 1.6),  # 原始值 1.5
+                                      self.fatigue_factor + drift))
 
         drift = random.uniform(-0.002, 0.002)
         new_recovery = self.patience_recovery + drift
-        self.patience_recovery = max(0.001, min(0.02, new_recovery))
+        self.patience_recovery = max(
+            random.uniform(0.0005, 0.0015),  # 原始值 0.001
+            min(random.uniform(0.015, 0.025),  # 原始值 0.02
+                new_recovery))
 
         # v3.6: 行为指纹扰动，小概率重置情绪状态
-        if random.random() < 0.1:  # 10%的演化几率会重置情绪
+        if random.random() < random.uniform(0.1, 0.35):  # 原始值 0.1
             print("[Humanizer] 行为指纹扰动：重置情绪状态。")
             self.emotion_state = 'calm'
             self.emotion_inertia = 0
@@ -425,9 +484,11 @@ class HumanizedRandomizer:
         # 从场景配置中读取基础犯错率
         base_prob = self.config["base_mistake_prob"]
         # 专注度低导致犯错率上升
-        focus_factor = (1.0 - self.focus) * 0.01  # 最高可额外增加 1%
+        focus_factor = ((1.0 - self.focus) *
+                        random.uniform(0.005, 0.015))  # 原始值 0.01
         # 疲劳导致犯错率上升
-        fatigue_factor = self.fatigue * 0.005      # 最高可额外增加 0.5%
+        fatigue_factor = (self.fatigue *
+                          random.uniform(0.003, 0.007))  # 原始值 0.005
         return base_prob + focus_factor + fatigue_factor
 
     def _generate_mistake_command(self) -> dict:
