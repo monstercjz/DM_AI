@@ -105,6 +105,18 @@ class BaseStrategy:
             gs, 'target_lost_check_enabled', fallback=True)
         self.target_lost_pic = s.get(
             gs, 'target_lost_pic', fallback="小手机.bmp")
+        
+        # --- 新增：目标丢失文字识别配置 ---
+        self.target_lost_text = s.get(
+            gs, 'target_lost_text',
+            fallback="请选择目标后再使用该技能|无效目标|该技能无法对自己使用"
+        )
+        self.target_lost_color = s.get(
+            gs, 'target_lost_color', fallback="00ffff-000000"
+        )
+        self.target_lost_area = s.get_tuple_int(
+            gs, 'target_lost_area', fallback=(0, 0, 2000, 2000)
+        )
 
         self.force_attack_interval = s.get_int(
             gs, 'force_attack_interval', fallback=5)
@@ -374,8 +386,19 @@ class BaseStrategy:
         return True
 
     def is_target_lost(self):
-        """【待实现】判断目标是否丢失（如：选中了玩家）。"""
-        # 默认返回False，表示目标未丢失，需要后续实现具体逻辑
+        """通过查找特定的屏幕提示文字来判断目标是否丢失。"""
+        x, y = self.dm.find_str(
+            self.target_lost_area[0], self.target_lost_area[1],
+            self.target_lost_area[2], self.target_lost_area[3],
+            self.target_lost_text,
+            self.target_lost_color,
+            0.9
+        )
+
+        if x != -1 and y != -1:
+            logging.warning(f"检测到目标丢失提示，坐标: ({x}, {y})")
+            return True
+        
         return False
 
     def get_window_bottom_left_corner(self):
@@ -517,7 +540,7 @@ class BaseStrategy:
             logging.info(f"在区域内找到红名怪物，坐标: ({x}, {y})")
             return True
         else:
-            logging.debug("在区域内未找到红名怪物。")
+            logging.info("在指定区域内未找到红名怪物。")
             return False
 
     def run(self):

@@ -23,24 +23,26 @@ class MonsterHealthTest:
 
     def run_test(self):
         """
-        测试 BaseStrategy 中的 has_red_name_monster 方法。
+        测试 BaseStrategy 中的 is_target_lost 方法。
+        该方法会从 config.ini 加载配置并查找目标丢失的提示文字。
         """
         if not self.dm.is_valid():
             return False
 
-        print("\n--- 开始测试 has_red_name_monster 方法 ---")
+        print("\n--- 开始测试 is_target_lost 方法 ---")
 
-        # 直接调用新添加的功能函数，它现在会在内部获取窗口角点坐标
-        has_monster = self.strategy.has_red_name_monster()
+        # BaseStrategy 在初始化时已自动从 config.ini 加载所需配置
+        # 我们直接调用封装好的业务逻辑函数即可
+        is_lost = self.strategy.is_target_lost()
 
         # 打印结果
-        if has_monster:
-            print("测试成功: 在指定区域内找到红名怪物。")
-            logging.info("测试成功: 在指定区域内找到红名怪物。")
+        if is_lost:
+            print("测试成功: 检测到目标丢失提示。")
+            logging.info("测试成功: 检测到目标丢失提示。")
             success = True
         else:
-            print("测试结果: 在指定区域内未找到红名怪物。")
-            logging.info("测试结果: 在指定区域内未找到红名怪物。")
+            print("测试结果: 未检测到目标丢失提示。")
+            logging.info("测试结果: 未检测到目标丢失提示。")
             success = False
 
         print("--- 测试结束 ---\n")

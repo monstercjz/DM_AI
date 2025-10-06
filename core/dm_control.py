@@ -332,7 +332,22 @@ class DmController:
             return -1, -1
         
         ret = self.dm.FindStr(x1, y1, x2, y2, string, color_format, sim)
-        return ret[1], ret[2]
+
+        # 参照官方文档，正确处理返回值
+        # 1. 如果返回整数 -1，表示未找到
+        if isinstance(ret, int) and ret == -1:
+            return -1, -1
+        # 2. 如果返回元组 (index, x, y)，需要额外判断坐标有效性
+        elif isinstance(ret, tuple) and len(ret) == 3:
+            x, y = ret[1], ret[2]
+            if x >= 0 and y >= 0:
+                return x, y
+            else:
+                return -1, -1
+        # 3. 处理其他未知情况
+        else:
+            logging.warning(f"FindStr返回了未知格式: {ret}")
+            return -1, -1
 
     def ocr(self, x1, y1, x2, y2, color_format, sim):
         """
@@ -427,7 +442,11 @@ class DmController:
         if isinstance(ret, int) and ret == 0:  # 没找到
             return False, -1, -1
         elif isinstance(ret, tuple) and len(ret) == 3:  # 找到，返回 (result, x, y)
-            return True, ret[1], ret[2]
+            # 增加一层保护，防止大漠返回 (1, -1, -1) 的情况
+            if ret[1] != -1 and ret[2] != -1:
+                return True, ret[1], ret[2]
+            else:
+                return False, -1, -1
         else:
             logging.warning(f"FindColor返回了未知格式: {ret}")
             return False, -1, -1
