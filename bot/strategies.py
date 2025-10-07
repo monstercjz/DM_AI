@@ -138,6 +138,11 @@ class BaseStrategy:
             gs, 'window_top_right_pic', fallback='右上角_16.bmp')
         self.window_top_left_pic = s.get(
             gs, 'window_top_left_pic', fallback='左上角_16.bmp')  # 新增左上角定位图片
+        
+        # --- 新增：安全区地图图片配置 ---
+        self.safe_map_pics = s.get(
+            gs, 'safe_map_pics', fallback='苏州_16.bmp'
+        )
 
         # --- 新增：玩家坐标识别配置 ---
         self.coords_offset = s.get_tuple_int(
@@ -275,15 +280,25 @@ class BaseStrategy:
             return False
 
     def is_in_combat_map(self):
-        """判断是否在打怪地图 (由配置驱动)。"""
-        recognized_text = self.dm.ocr_ex(
-            self.map_name_area, self.map_name_color, 0.9)
-        if self.combat_map_name in recognized_text:
-            logging.info(f"当前在地图: {recognized_text}")
-            return True
-        logging.warning(
-            f"当前不在指定地图({self.combat_map_name})。识别到的地图: {recognized_text}")
-        return False
+        """
+        判断是否在打怪地图。
+        通过查找配置的“安全区”图片来反向判断。
+        如果找到任何一个安全区图片，则认为不在战斗地图。
+        """
+        # 查找安全区图片
+        x, y = self.dm.find_pic(
+            0, 0, 2000, 2000, self.safe_map_pics, "000000", 0.9, 0
+        )
+
+        if x != -1 and y != -1:
+            logging.info(
+                f"检测到安全区地图图片 '{self.safe_map_pics}' 在 ({x}, {y})，"
+                "判断为不在战斗地图。"
+            )
+            return False  # 找到安全区图片，所以不在战斗地图
+        else:
+            logging.info("未检测到安全区地图图片，判断为在战斗地图。")
+            return True  # 未找到安全区图片，所以认为在战斗地图
 
     def check_and_replenish_status(self):
         """检查并补充状态 (由配置驱动)。"""
