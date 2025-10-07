@@ -1,6 +1,7 @@
 from core.dm_control import DmController
 from bot.strategies import BaseStrategy
 import logging
+import time
 
 # 配置日志记录
 log_format = '%(asctime)s - %(levelname)s - %(message)s'
@@ -23,26 +24,28 @@ class MonsterHealthTest:
 
     def run_test(self):
         """
-        测试 BaseStrategy 中的 is_target_lost 方法。
-        该方法会从 config.ini 加载配置并查找目标丢失的提示文字。
+        测试 BaseStrategy 中的 is_player_moving 方法。
+        该方法会从 config.ini 加载配置，并在一定时间间隔内比较两次坐标。
         """
         if not self.dm.is_valid():
             return False
 
-        print("\n--- 开始测试 is_target_lost 方法 ---")
+        print("\n--- 开始测试 is_player_moving 方法 ---")
+        print("请在几秒内移动你的角色位置以测试移动状态...")
+        
+        # 等待用户移动角色
+        time.sleep(3)
 
-        # BaseStrategy 在初始化时已自动从 config.ini 加载所需配置
-        # 我们直接调用封装好的业务逻辑函数即可
-        is_lost = self.strategy.is_target_lost()
+        is_moving = self.strategy.is_player_moving()
 
         # 打印结果
-        if is_lost:
-            print("测试成功: 检测到目标丢失提示。")
-            logging.info("测试成功: 检测到目标丢失提示。")
+        if is_moving:
+            print("测试成功: 检测到角色正在移动。")
+            logging.info("测试成功: 检测到角色正在移动。")
             success = True
         else:
-            print("测试结果: 未检测到目标丢失提示。")
-            logging.info("测试结果: 未检测到目标丢失提示。")
+            print("测试结果: 未检测到角色移动（或坐标识别失败）。")
+            logging.info("测试结果: 未检测到角色移动（或坐标识别失败）。")
             success = False
 
         print("--- 测试结束 ---\n")

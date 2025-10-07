@@ -144,6 +144,13 @@ class BaseStrategy:
         # 新增：红名怪物颜色配置
         self.red_monster_color = s.get(
             gs, 'red_monster_color', fallback='FF0000-000000')
+        self.red_monster_pic = s.get(
+            gs, 'red_monster_pic', fallback='地图怪物标识_16.bmp')
+        
+        # --- 新增：移动判断配置 ---
+        self.player_move_check_interval_ms = s.get_int(
+            gs, 'player_move_check_interval_ms', fallback=300
+        )
 
     def select_monster(self):
         """【子类必须实现】选择一个怪物作为攻击目标。"""
@@ -499,26 +506,36 @@ class BaseStrategy:
 
     def has_red_name_monster(self):
         """
-        判断游戏某个区域内是否有红名怪物。
-        区域坐标根据窗口的左上角、右上角和左下角坐标以及固定偏移量计算。
+        判断游戏内是否有红名怪物。
+        实现方式:
+        1. 优先通过查找特定图片 `地图怪物标识_16.bmp` 来进行全局判断。
+        2. 如果图片未找到，则在动态计算的游戏区域内通过查找颜色来判断。
         Returns:
             bool: 如果找到红名怪物返回 True，否则返回 False。
         """
-        # 获取窗口的角点坐标
+        # 1. 优先通过图片进行全局查找
+        pic_x, pic_y = self.dm.find_pic(
+            0, 0, 2000, 2000, self.red_monster_pic, "000000", 0.9, 0
+        )
+        if pic_x != -1 and pic_y != -1:
+            logging.info(
+                f"通过图片 '{self.red_monster_pic}' 发现红名怪物在 ({pic_x}, {pic_y})")
+            return True
+
+        # 2. 如果图片未找到，回退到在动态区域内进行颜色查找
         top_left_corner = self.get_window_top_left_corner()
         top_right_corner = self.get_window_top_right_corner()
         bottom_left_corner = self.get_window_bottom_left_corner()
 
         if (top_left_corner is None or top_right_corner is None or
                 bottom_left_corner is None):
-            logging.warning("未能获取到完整的窗口角点坐标，无法判断红名怪物。")
+            logging.warning("未能获取到完整的窗口角点坐标，无法通过颜色判断红名怪物。")
             return False
 
         top_left_x, top_left_y = top_left_corner
-        top_right_x, _ = top_right_corner  # 右上角的Y坐标与左上角相同，但这里不需要
-        _, bottom_left_y = bottom_left_corner  # 左下角的X坐标与左上角相同，但这里不需要
+        top_right_x, _ = top_right_corner
+        _, bottom_left_y = bottom_left_corner
 
-        # 计算搜索区域
         search_x1 = top_left_x + 175
         search_y1 = top_left_y + 28
         search_x2 = top_right_x - 44
@@ -529,18 +546,44 @@ class BaseStrategy:
             f"查找红名怪物，颜色: {self.red_monster_color}"
         )
 
-        # 使用 find_color 查找红名怪物的颜色
-        # dir 参数设置为 0 (从左到右,从上到下)
         found, x, y = self.dm.find_color(
             search_x1, search_y1, search_x2, search_y2,
             self.red_monster_color, 0.9, 0
         )
 
         if found:
-            logging.info(f"在区域内找到红名怪物，坐标: ({x}, {y})")
+            logging.info(f"通过颜色在区域内找到红名怪物，坐标: ({x}, {y})")
+            return True
+        
+        logging.info("未通过图片或颜色发现红名怪物。")
+        return False
+
+    def is_player_moving(self):
+        """
+        通过在短时间内比较两次坐标来判断角色是否在移动。
+        :return: bool: 如果角色在移动返回 True，否则返回 False。
+        """
+        # 第一次获取坐标
+        coords1 = self.get_player_coords()
+        if coords1 == (None, None):
+            logging.warning("移动判断失败：第一次获取坐标失败。")
+            return False  # 获取失败时，默认角色未移动
+
+        # 等待一个短暂的时间间隔
+        time.sleep(self.player_move_check_interval_ms / 1000.0)
+
+        # 第二次获取坐标
+        coords2 = self.get_player_coords()
+        if coords2 == (None, None):
+            logging.warning("移动判断失败：第二次获取坐标失败。")
+            return False
+
+        # 比较两次坐标
+        if coords1 != coords2:
+            logging.info(f"角色正在移动: {coords1} -> {coords2}")
             return True
         else:
-            logging.info("在指定区域内未找到红名怪物。")
+            logging.info(f"角色静止: {coords1}")
             return False
 
     def run(self):
