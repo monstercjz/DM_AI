@@ -32,6 +32,14 @@ class BaseStrategy:
         )
         self.humanizer = HumanizedRandomizer(avg_rhythm_ms=avg_rhythm_ms)
 
+        # --- 初始化窗口角点坐标缓存 ---
+        self._cached_top_left = None
+        self._cached_top_left_fingerprint = None
+        self._cached_top_right = None
+        self._cached_top_right_fingerprint = None
+        self._cached_bottom_left = None
+        self._cached_bottom_left_fingerprint = None
+
     def _load_game_settings(self):
         """从 config.ini 加载所有游戏相关的设置。"""
         s = settings
@@ -152,6 +160,16 @@ class BaseStrategy:
             gs, 'player_move_check_interval_ms', fallback=300
         )
 
+    def reset_window_corners_cache(self):
+        """清空所有缓存的窗口角点坐标和指纹。"""
+        logging.debug("重置窗口角点坐标缓存。")
+        self._cached_top_left = None
+        self._cached_top_left_fingerprint = None
+        self._cached_top_right = None
+        self._cached_top_right_fingerprint = None
+        self._cached_bottom_left = None
+        self._cached_bottom_left_fingerprint = None
+
     def select_monster(self):
         """【子类必须实现】选择一个怪物作为攻击目标。"""
         raise NotImplementedError
@@ -182,16 +200,13 @@ class BaseStrategy:
         通过查找定位图标并检查其相对偏移点的颜色来判断怪物是否死亡。
         所有参数均由配置文件驱动，增强了健壮性和可维护性。
         """
-        # 步骤1: 查找定位图标
-        x, y = self.dm.find_pic(
-            0, 0, 2000, 2000, self.death_anchor_pic, "000000", 0.9, 0
-        )
+        # 步骤1: 获取基准坐标（复用已优化的缓存函数）
+        x, y = self.get_window_top_left_corner()
 
-        # 步骤2: 处理找不到图标的情况
-        if x == -1 or y == -1:
+        # 步骤2: 处理获取坐标失败的情况
+        if x is None:
             logging.warning(
-                f"怪物死亡判断: 未找到定位图标 '{self.death_anchor_pic}'。"
-                " 无法确定怪物状态，暂时判断为存活以继续攻击。"
+                "怪物死亡判断: 未能获取窗口左上角坐标，无法判断怪物状态。"
             )
             return False
 
@@ -227,16 +242,14 @@ class BaseStrategy:
         通过查找定位图标并检查其相对偏移点的颜色来判断怪物是否存活。
         与 is_monster_dead 类似，但检查的是存活状态的颜色。
         """
-        x, y = self.dm.find_pic(
-            0, 0, 2000, 2000, self.death_anchor_pic, "000000", 0.9, 0
-        )
+        # 步骤1: 获取基准坐标（复用已优化的缓存函数）
+        x, y = self.get_window_top_left_corner()
 
-        if x == -1 or y == -1:
+        if x is None:
             logging.warning(
-                f"怪物存活判断: 未找到定位图标 '{self.death_anchor_pic}'。"
-                " 无法确定怪物状态，暂时判断为存活。"
+                "怪物存活判断: 未能获取窗口左上角坐标，无法判断怪物状态。"
             )
-            return True  # 如果找不到图标，暂时判断为存活
+            return True  # 获取失败时，为避免中断攻击，暂时判断为存活
 
         check_x = x + self.death_check_offset[0]
         check_y = y + self.death_check_offset[1]
@@ -343,17 +356,14 @@ class BaseStrategy:
         """
         logging.debug("--- 开始计算怪物总血量 ---")
 
-        # 1. 查找基准图标
-        base_x, base_y = self.dm.find_pic(
-            0, 0, 2000, 2000, self.health_bar_anchor_pic, "000000", 0.9, 0)
+        # 1. 获取基准坐标（复用已优化的缓存函数）
+        base_x, base_y = self.get_window_top_left_corner()
 
-        if base_x == -1 or base_y == -1:
-            logging.debug(
-                f"未找到基准图标 '{self.health_bar_anchor_pic}'，无法定位血条。")
+        if base_x is None:
+            logging.warning("获取怪物血量失败: 未能获取窗口左上角坐标。")
             return 0
         
-        logging.debug(
-            f"找到基准图标 '{self.health_bar_anchor_pic}' at ({base_x}, {base_y})")
+        logging.debug(f"使用左上角坐标 ({base_x}, {base_y}) 作为血条定位基准。")
 
         # Y轴相对偏移量，根据用户反馈，消耗顺序是从下往上（偏移大的先消失）
         # 所以我们将列表反转，从偏移量最大的开始检查
@@ -411,14 +421,35 @@ class BaseStrategy:
     def get_window_bottom_left_corner(self):
         """
         通过查找配置的图片来定位窗口的左下角坐标。
+        使用带指纹验证的缓存机制以提高性能和可靠性。
         :return: (x, y) 坐标元组，如果找不到则返回 (None, None)。
         """
+        if self._cached_bottom_left:
+            x, y = self._cached_bottom_left
+            current_color = self.dm.get_color(x, y)
+            if current_color == self._cached_bottom_left_fingerprint:
+                logging.debug(f"使用缓存的左下角坐标: ({x}, {y})")
+                return self._cached_bottom_left
+            else:
+                logging.warning(
+                    f"左下角坐标缓存失效: "
+                    f"期望颜色 {self._cached_bottom_left_fingerprint}, "
+                    f"实际颜色 {current_color}。将重新查找。"
+                )
+                self.reset_window_corners_cache()
+
         x, y = self.dm.find_pic(
             0, 0, 2000, 2000, self.window_bottom_left_pic, "000000", 0.9, 0)
 
         if x != -1 and y != -1:
             logging.info(
                 f"找到窗口左下角 '{self.window_bottom_left_pic}' at ({x}, {y})")
+            self._cached_bottom_left = (x, y)
+            self._cached_bottom_left_fingerprint = self.dm.get_color(x, y)
+            logging.debug(
+                f"新的左下角坐标 ({x}, {y}) 已缓存，"
+                f"指纹颜色: {self._cached_bottom_left_fingerprint}"
+            )
             return x, y
         else:
             logging.warning(
@@ -428,14 +459,35 @@ class BaseStrategy:
     def get_window_top_right_corner(self):
         """
         通过查找配置的图片来定位窗口的右上角坐标。
+        使用带指纹验证的缓存机制以提高性能和可靠性。
         :return: (x, y) 坐标元组，如果找不到则返回 (None, None)。
         """
+        if self._cached_top_right:
+            x, y = self._cached_top_right
+            current_color = self.dm.get_color(x, y)
+            if current_color == self._cached_top_right_fingerprint:
+                logging.debug(f"使用缓存的右上角坐标: ({x}, {y})")
+                return self._cached_top_right
+            else:
+                logging.warning(
+                    f"右上角坐标缓存失效: "
+                    f"期望颜色 {self._cached_top_right_fingerprint}, "
+                    f"实际颜色 {current_color}。将重新查找。"
+                )
+                self.reset_window_corners_cache()
+
         x, y = self.dm.find_pic(
             0, 0, 2000, 2000, self.window_top_right_pic, "000000", 0.9, 0)
 
         if x != -1 and y != -1:
             logging.info(
                 f"找到窗口右上角 '{self.window_top_right_pic}' at ({x}, {y})")
+            self._cached_top_right = (x, y)
+            self._cached_top_right_fingerprint = self.dm.get_color(x, y)
+            logging.debug(
+                f"新的右上角坐标 ({x}, {y}) 已缓存，"
+                f"指纹颜色: {self._cached_top_right_fingerprint}"
+            )
             return x, y
         else:
             logging.warning(
@@ -445,14 +497,38 @@ class BaseStrategy:
     def get_window_top_left_corner(self):
         """
         通过查找配置的图片来定位窗口的左上角坐标。
+        使用带指纹验证的缓存机制以提高性能和可靠性。
         :return: (x, y) 坐标元组，如果找不到则返回 (None, None)。
         """
+        # 1. 检查并验证缓存
+        if self._cached_top_left:
+            x, y = self._cached_top_left
+            current_color = self.dm.get_color(x, y)
+            if current_color == self._cached_top_left_fingerprint:
+                logging.debug(f"使用缓存的左上角坐标: ({x}, {y})")
+                return self._cached_top_left
+            else:
+                logging.warning(
+                    f"左上角坐标缓存失效: "
+                    f"期望颜色 {self._cached_top_left_fingerprint}, "
+                    f"实际颜色 {current_color}。将重新查找。"
+                )
+                self.reset_window_corners_cache()
+
+        # 2. 查找图片
         x, y = self.dm.find_pic(
             0, 0, 2000, 2000, self.window_top_left_pic, "000000", 0.9, 0)
 
         if x != -1 and y != -1:
             logging.info(
                 f"找到窗口左上角 '{self.window_top_left_pic}' at ({x}, {y})")
+            # 3. 存入缓存
+            self._cached_top_left = (x, y)
+            self._cached_top_left_fingerprint = self.dm.get_color(x, y)
+            logging.debug(
+                f"新的左上角坐标 ({x}, {y}) 已缓存，"
+                f"指纹颜色: {self._cached_top_left_fingerprint}"
+            )
             return x, y
         else:
             logging.warning(
