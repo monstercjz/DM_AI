@@ -30,7 +30,17 @@ class BaseStrategy:
         avg_rhythm_ms = settings.get_int(
             'Humanization', 'avg_rhythm_ms', fallback=800
         )
-        self.humanizer = HumanizedRandomizer(avg_rhythm_ms=avg_rhythm_ms)
+        player_profile = settings.get(
+            'Humanization', 'player_profile', fallback='default'
+        )
+        initial_game_state = settings.get(
+            'Humanization', 'initial_game_state', fallback='idle'
+        )
+        self.humanizer = HumanizedRandomizer(
+            avg_rhythm_ms=avg_rhythm_ms,
+            player_profile=player_profile,
+            initial_game_state=initial_game_state
+        )
 
         # --- 初始化窗口角点坐标缓存 ---
         self._cached_top_left = None
@@ -163,6 +173,10 @@ class BaseStrategy:
         # --- 新增：移动判断配置 ---
         self.player_move_check_interval_ms = s.get_int(
             gs, 'player_move_check_interval_ms', fallback=300
+        )
+        # --- 新增：随机选怪概率配置 ---
+        self.random_select_monster_chance = s.get_int(
+            gs, 'random_select_monster_chance', fallback=35
         )
 
     def reset_window_corners_cache(self):
@@ -399,7 +413,7 @@ class BaseStrategy:
                 remaining_bars = num_bars - 1 - i
                 total_health = (remaining_bars * 100) + health
                 
-                logging.debug(
+                logging.info(
                     f"在偏移 {offset} 找到血量 {health:.2f}%。 "
                     f"剩余血条数: {remaining_bars}。 "
                     f"总血量: {total_health:.2f}%"
@@ -676,6 +690,34 @@ class BaseStrategy:
         else:
             logging.info(f"角色静止: {coords1}")
             return False
+    
+    def should_perform_monster_selection(self) -> bool:
+        """
+        判断当前是否应该执行选怪操作。
+        逻辑：
+        1. 必须在战斗地图。
+        2. 如果有红名怪物，则立即选怪。
+        3. 如果没有红名怪物，则有一定概率尝试选怪。
+        :return: True 如果应该选怪，False 否则。
+        """
+        # 1. 必须在战斗地图
+        if not self.is_in_combat_map():
+            logging.debug("不在战斗地图，不进行选怪。")
+            return False
+
+        # 2. 如果有红名怪物，则立即选怪
+        if self.has_red_name_monster():
+            logging.debug("检测到红名怪物，进行选怪。")
+            return True
+
+        # 3. 如果没有红名怪物，则有一定概率尝试选怪
+        if random.randint(0, 100) <= self.random_select_monster_chance:
+            logging.debug(
+                f"未检测到红名怪物，但触发 {self.random_select_monster_chance}% 概率尝试选怪。")
+            return True
+        
+        logging.debug("未检测到红名怪物，且未触发随机选怪。")
+        return False
 
     def run(self):
         """
@@ -694,25 +736,33 @@ class BaseStrategy:
             command = self.humanizer.wait(success=last_action_success)
             self._handle_mistake_command(command)
 
-            # 步骤1: 判断是否在打怪地图
-            if self.check_map_enabled and not self.is_in_combat_map():
-                last_action_success = False  # 没在地图，认为是失败操作
-                continue
+            # 步骤1: 检查是否应该进行选怪
+            if self.should_perform_monster_selection():
+                # 步骤1.1: 检查并补充状态 (如果需要)
+                if self.replenish_status_enabled:
+                    self.check_and_replenish_status()
 
-            # 步骤2: 检查并补充状态
-            if self.replenish_status_enabled:
-                self.check_and_replenish_status()
+                # 步骤1.2: 选择怪物
+                logging.info("开始选择怪物...")
+                self.select_monster()
 
-            # 步骤3: 选择怪物
-            logging.info("开始选择怪物...")
-            self.select_monster()
-
-            # 步骤4: 判断选择结果
-            # 4.1 是否是目标怪物
-            if (self.target_monster_check_enabled and
-                    not self.is_target_monster()):
-                logging.info("非目标怪物，重新选择。")
+                # 步骤1.3: 判断选择结果
+                # 4.1 是否是目标怪物
+                if (self.target_monster_check_enabled and
+                        not self.is_target_monster()):
+                    logging.info("非目标怪物，重新选择。")
+                    last_action_success = False
+                    continue
+                
+                # 如果成功选择了目标怪物，则认为操作成功
+                last_action_success = True
+            else:
+                # 如果不应该选怪，则认为本次操作失败，并等待
+                logging.debug("当前不满足选怪条件，等待...")
                 last_action_success = False
+                # 调用 humanizer.wait 来获取人性化延迟
+                # 此时不进行选怪，可以视为一次“失败”的操作，让 humanizer 调整状态
+                self.humanizer.wait(success=False, task_type="idle")
                 continue
 
             # 4.2 怪物归属权
@@ -746,11 +796,12 @@ class BaseStrategy:
         """
         独立的攻击循环，直到怪物死亡或目标丢失。
         """
-        logging.debug("发起首次攻击...")
+        logging.info("------01------发起首次攻击...")
         self.normal_attack()  # 首先发起一次攻击
         command = self.humanizer.wait(success=True, task_type="attack")
         self._handle_mistake_command(command)
 
+        logging.info("------02------计算怪物血量第一次...")
         attack_start_time = time.time()
         last_health = self.get_monster_health()
 
@@ -763,20 +814,20 @@ class BaseStrategy:
                 break
 
             # 5.1 检查怪物是否死亡
-            logging.debug("检查怪物是否死亡...")
+            logging.info("------03------检查怪物是否死亡...")
             if self.is_monster_dead():
                 logging.info("怪物已死亡，结束攻击循环。")
                 self.humanizer.wait(success=True, task_type="combat_end")
                 return
 
             # 5.2 检查目标是否丢失
-            logging.debug("检查目标是否丢失...")
+            logging.info("------04------检查怪物是否丢失...")
             if self.target_lost_check_enabled and self.is_target_lost():
                 logging.warning("目标丢失，中断攻击并重新选择。")
                 return
 
             # 5.3 检查怪物血量是否卡住
-            logging.debug("检查怪物血量是否卡住...")
+            logging.info("------05------检查怪物血量是否卡住...")
             if self.monster_health_stuck_check_enabled:
                 current_health = self.get_monster_health()
                 if abs(current_health - last_health) < 1:
@@ -797,14 +848,14 @@ class BaseStrategy:
                 force_attack_counter += 1
 
             if force_attack_counter > 3:  # 连续烦躁则强制攻击
-                logging.info("状态不佳，执行强制攻击。")
+                logging.info("------06------状态不佳，执行强制攻击。")
                 self.normal_attack()
                 force_attack_counter = 0
             elif self.use_skills_enabled:
                 self.use_skills()
             else:
                 self.normal_attack()
-
+            logging.info("------07------开始攻击后的等待...")
             # 5.5 攻击后的等待
             command = self.humanizer.wait(success=True, task_type="attack")
             self._handle_mistake_command(command)

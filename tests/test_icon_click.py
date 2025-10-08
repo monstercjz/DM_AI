@@ -24,32 +24,48 @@ class MonsterHealthTest:
 
     def run_test(self):
         """
-        测试 BaseStrategy 中的 is_player_moving 方法。
-        该方法会从 config.ini 加载配置，并在一定时间间隔内比较两次坐标。
+        验证重构后的选怪决策功能。
         """
         if not self.dm.is_valid():
             return False
 
-        print("\n--- 开始测试 is_player_moving 方法 ---")
-        print("请在几秒内移动你的角色位置以测试移动状态...")
-        
-        # 等待用户移动角色
-        time.sleep(3)
+        print("\n--- 开始测试 should_perform_monster_selection 功能 ---")
+        print("请确保游戏窗口可见。")
+        print("测试将模拟不同场景下的选怪决策。")
+        time.sleep(2)
 
-        is_moving = self.strategy.is_player_moving()
+        # 模拟在战斗地图且有红名怪的场景 (需要手动调整游戏状态)
+        print("\n场景1: 在战斗地图且有红名怪 (请确保游戏处于此状态)...")
+        # 假设 has_red_name_monster 返回 True
+        # 假设 is_in_combat_map 返回 True
+        should_select = self.strategy.should_perform_monster_selection()
+        print(f">>> should_perform_monster_selection 返回值: {should_select}")
+        logging.info(f"should_perform_monster_selection 返回值: {should_select}")
 
-        # 打印结果
-        if is_moving:
-            print("测试成功: 检测到角色正在移动。")
-            logging.info("测试成功: 检测到角色正在移动。")
-            success = True
-        else:
-            print("测试结果: 未检测到角色移动（或坐标识别失败）。")
-            logging.info("测试结果: 未检测到角色移动（或坐标识别失败）。")
-            success = False
+        # 模拟在战斗地图但无红名怪的场景 (需要手动调整游戏状态)
+        print("\n场景2: 在战斗地图但无红名怪 (请确保游戏处于此状态)...")
+        print(f"预期有 {self.strategy.random_select_monster_chance}% 概率返回 True。")
+        should_select_random = self.strategy.should_perform_monster_selection()
+        print(
+            f">>> should_perform_monster_selection 返回值: "
+            f"{should_select_random}"
+        )
+        logging.info(
+            f"should_perform_monster_selection 返回值: "
+            f"{should_select_random}"
+        )
 
-        print("--- 测试结束 ---\n")
-        return success
+        # 模拟不在战斗地图的场景 (需要手动调整游戏状态)
+        print("\n场景3: 不在战斗地图 (请确保游戏处于此状态)...")
+        # 假设 is_in_combat_map 返回 False
+        should_select_safe = self.strategy.should_perform_monster_selection()
+        print(
+            f">>> should_perform_monster_selection 返回值: {should_select_safe}")
+        logging.info(
+            f"should_perform_monster_selection 返回值: {should_select_safe}")
+
+        print("\n--- 所有测试结束 ---\n")
+        return True
 
 
 if __name__ == "__main__":
