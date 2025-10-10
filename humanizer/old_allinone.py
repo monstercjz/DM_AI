@@ -20,21 +20,31 @@ class HumanizedRandomizer:
     - 数据驱动: 延迟模型使用混合分布，更贴近真实人类操作数据的统计特征。
     """
 
-    def __init__(self, avg_rhythm_ms=800, scene="default",
-                 custom_mistakes=None):
+    def __init__(self, avg_rhythm_ms=800, player_profile="default",
+                 custom_mistakes=None, initial_game_state="idle"):
         """
         初始化虚拟人格。
         """
         # --- 1. 场景配置 (Scene Configuration) ---
-        self._setup_scene_config(scene)
+        self._setup_player_profile_config(player_profile)
+        self.game_state = initial_game_state  # 新增：当前游戏状态
 
         # --- 2. 核心人格与状态初始化 (Core Personality & State) ---
         self._initialize_personality_and_states(avg_rhythm_ms)
         self.attention_cycle_length = random.uniform(4500, 6300)  # 75~105 分钟
         self.last_delay = 0.5  # 初始化延迟平滑因子
+        self.debug = False  # 初始化 debug 属性
+        self.action_count_in_task = 0  # 新增：任务内操作计数器
+        self.session_rhythm_base = random.uniform(0.9, 1.1)  # 本次会话的“基准节奏”
+        self.global_rhythm_factor = self.session_rhythm_base
 
         # --- 3. 高级功能模块初始化 (Advanced Modules) ---
         self._initialize_advanced_modules(custom_mistakes)
+
+        # --- 4. 调度器初始化 (Schedulers) ---
+        # 必须在核心状态初始化之后调用
+        self._schedule_next_env_update()  # 调度第一次环境更新
+        self._schedule_next_evolve_personality()  # 调度第一次人格演化
 
     def _update_environment(self):
         """
@@ -140,11 +150,16 @@ class HumanizedRandomizer:
                 self.patience += (random.uniform(0.01, 0.02) *
                                   self.learning_rate)
             # v3.6: 成功还会缓慢提升技能等级
-            self.skill_level = min(1.0, self.skill_level +
-                                   random.uniform(0.0005, 0.002))  # 原始值 0.001
+            self.skill_level = min(0.95, self.skill_level +
+                                   random.uniform(0.0005, 0.002))
         else:
             self.consecutive_failures += 1
             self.consecutive_successes = 0
+            # 失败且状态差时，技能表现暂时下降
+            if ((self.fatigue > 0.7 or self.focus < 0.3) and
+                    random.random() < 0.3):
+                self.skill_level = max(0.0, self.skill_level -
+                                       random.uniform(0.01, 0.03))
             # 连续失败会大幅降低专注度和耐心。
             if random.random() < random.uniform(0.8, 1.0):  # 80%-100% 概率降低专注度
                 self.focus -= random.uniform(0.03, 0.06) * self.learning_rate
@@ -209,6 +224,17 @@ class HumanizedRandomizer:
         - (无直接影响，仅根据当前状态返回值)
         :return: (延迟时间, 延迟类型描述)
         """
+        # 在 _get_micro_delay 开头
+        if random.random() < self.exploration_rate:
+            # 探索模式：完全随机延迟（覆盖情绪逻辑）
+            delay = random.choice([
+                random.uniform(0.02, 0.3),      # 快速试探
+                random.uniform(1.0, 5.0),       # 谨慎观察
+                random.expovariate(1.0 / 3.0)   # 长尾思考
+            ])
+            delay_type = "Exploratory"
+            return delay, delay_type  # 跳过后续情绪逻辑
+
         # v3.6: 任务上下文影响延迟系数
         task_type = (self.short_term_memory[-1] if self.short_term_memory
                      else "default")
@@ -217,8 +243,26 @@ class HumanizedRandomizer:
             "click": random.uniform(0.8, 1.0),  # 原始值 0.9
             "input": random.uniform(1.1, 1.3)  # 原始值 1.2
         }
-        task_factor = task_delay_factors.get(task_type,
-                                             random.uniform(0.9, 1.1))
+        task_factor = task_delay_factors.get(
+            task_type, random.uniform(0.9, 1.1))
+
+        # 高压/危机模式下，临时提升 urgency
+        current_urgency = self.urgency
+        if self.game_state == "crisis":
+            current_urgency *= random.uniform(1.5, 2.5)  # 临时提升紧迫感
+
+        # 判断是否处于“重复操作”模式
+        is_repetitive = (
+            len(self.short_term_memory) >= 3 and
+            len(set(self.short_term_memory)) == 1
+        )
+
+        if is_repetitive:
+            # 重复操作时，人类会加速（心流）或疲劳（后期变慢）
+            if self.action_count_in_task < 20:  # 前期加速
+                task_factor *= random.uniform(0.7, 0.9)
+            else:  # 后期因疲劳可能变慢
+                task_factor *= random.uniform(1.0, 1.4)
 
         # 基础延迟由外部设定的“紧迫感”决定，是所有计算的基准。
         base_delay = (random.uniform(1.2, 1.8) / self.urgency *
@@ -256,32 +300,79 @@ class HumanizedRandomizer:
                      random.uniform(0.4, 2.0))  # 原始值 0.5, 1.8
             delay_type = "Unstable"
 
-        else:  # 'calm'
-            # 【冷静状态 v3.6: 混合分布延迟】
-            # 模拟人类在稳定状态下，行为仍存在多种模式的混合。
+        elif self.game_state == "crisis":
+            # 【高压/危机模式】: 行为从“冷静”的混合分布变为更简单的模式
+            # 禁用 Long Pause 和 expovariate 分布
             r = random.random()
-            if r < random.uniform(0.6, 0.8):  # 概率执行常规操作, 原始值 0.7
-                delay = (effective_base_delay *
-                         energy_factor *
-                         random.uniform(0.6, 1.8))  # 原始值 0.7, 1.6
-                delay_type = "Stable"
-            elif r < random.uniform(0.8, 0.95):  # 概率出现快速连点, 原始值 0.9
-                delay = random.uniform(0.05, 0.4)  # 原始值 0.1, 0.3
-                delay_type = "Quick Burst"
-            else:  # 概率进入长思考
-                delay = 2.0 + random.expovariate(1.0 / 2.0)  # 均值约 4s，长尾
-                delay = min(delay, 15.0)  # 设上限防止极端值
-                delay_type = "Long Pause (Exp)"
+            if r < random.uniform(0.7, 0.9):  # 更倾向于快速操作
+                delay = random.uniform(0.01, 0.2)  # 非常短的延迟（手忙脚乱）
+                delay_type = "Crisis Fast"
+            else:
+                delay = random.uniform(0.5, 1.5)  # 中等长度的延迟（快速思考）
+                delay_type = "Crisis Think"
+
+        elif self.game_state == "loot":
+            # 【收获/惊喜模式】: 强制触发一次较长的、随机的延迟
+            delay = random.uniform(2.0, 10.0)
+            delay_type = "Looting/Surprise Pause"
+            self.emotion_state = 'excited'  # 之后情绪强制变为 excited
+
+        else:  # 'calm'
+            # 模拟人类在连续失败后的“谨慎确认”行为
+            if (self.consecutive_failures >= 2 and
+                    self.emotion_state == 'calm' and
+                    random.random() < 0.25):
+                delay = random.uniform(1.0, 3.0)  # 强制长暂停
+                delay_type = "Cautious Recheck"
+            elif self.game_state in ["idle", "city"]:
+                # 休闲模式下，更倾向于 Long Pause
+                r = random.random()
+                if r < random.uniform(0.3, 0.5):  # 降低常规操作概率
+                    delay = (effective_base_delay *
+                             energy_factor *
+                             random.uniform(0.8, 1.5))
+                    delay_type = "Idle Stable"
+                elif r < random.uniform(0.6, 0.8):  # 增加快速连点概率
+                    delay = random.uniform(0.05, 0.4)
+                    delay_type = "Idle Quick Burst"
+                else:  # 大幅增加长思考概率
+                    delay = 3.0 + random.expovariate(1.0 / 3.0)  # 更长的均值和长尾
+                    delay = min(delay, 30.0)  # 设更高上限
+                    delay_type = "Idle Long Pause (Exp)"
+            else:
+                # 【冷静状态 v3.6: 混合分布延迟】
+                # 模拟人类在稳定状态下，行为仍存在多种模式的混合。
+                r = random.random()
+                if r < random.uniform(0.6, 0.8):  # 概率执行常规操作, 原始值 0.7
+                    delay = (effective_base_delay *
+                             energy_factor *
+                             random.uniform(0.6, 1.8))  # 原始值 0.7, 1.6
+                    delay_type = "Stable"
+                elif r < random.uniform(0.8, 0.95):  # 概率出现快速连点, 原始值 0.9
+                    delay = random.uniform(0.05, 0.4)  # 原始值 0.1, 0.3
+                    delay_type = "Quick Burst"
+                else:  # 概率进入长思考
+                    delay = 2.0 + random.expovariate(1.0 / 2.0)  # 均值约 4s，长尾
+                    delay = min(delay, 15.0)  # 设上限防止极端值
+                    delay_type = "Long Pause (Exp)"
 
         # 在选定的行为模式基础上，再加入一次正态分布的随机扰动，使结果更自然。
         raw_delay = delay  # 原始计算结果
         smoothed_delay = (0.7 * raw_delay +
                           0.3 * self.last_delay)  # 引入延迟平滑因子
         self.last_delay = smoothed_delay  # 更新 last_delay
-        final_delay = random.normalvariate(
-            smoothed_delay, smoothed_delay * random.uniform(0.15, 0.35))  # 原始值 0.25
+        final_delay = random.normalvariate(smoothed_delay,
+                                           smoothed_delay *
+                                           random.uniform(0.15, 0.35))
 
         # 保证一个绝对的最小延迟，防止出现0或负值。
+        # 引入“无意义”噪音行为（日志标记）
+        if self.game_state in ["idle", "city"] and random.random() < 0.1:
+            delay_type = random.choice([
+                "Checking Inventory", "Looking Around", "Adjusting Settings"
+            ])
+
+        final_delay *= self.global_rhythm_factor
         return (max(random.uniform(0.01, 0.03), final_delay),
                 delay_type)  # 原始值 0.02
 
@@ -305,6 +396,11 @@ class HumanizedRandomizer:
                                  random.uniform(0.6, 0.8) +  # 原始值 0.7
                                  (random.uniform(0.2, 0.4) -
                                   self.focus))  # 原始值 0.3
+
+        # 休闲模式下，走神概率大幅提高
+        if self.game_state == "idle" or self.game_state == "city":
+            break_probability = max(break_probability,
+                                    random.uniform(0.1, 0.3))  # 基础走神概率
 
         if random.random() < break_probability:
             rest_duration = (random.uniform(3, 25) *
@@ -375,9 +471,10 @@ class HumanizedRandomizer:
                 print(log_msg)
                 time.sleep(delay)
 
-    def wait(self, success: bool, task_type: str = "default"):
+    def wait(self, success: bool, task_type: str = "default",
+             game_state: str = None):
         """
-        核心对外方法：根据上一次操作的结果和当前任务类型，执行一次人性化的等待。
+        核心对外方法：根据上一次操作的结果、当前任务类型和游戏状态，执行一次人性化的等待。
 
         这是整个系统的“心跳”，它按照固定的顺序执行以下步骤：
         1. 更新内部状态。
@@ -394,10 +491,20 @@ class HumanizedRandomizer:
               f"{'成功' if success else '失败'}) --")
 
         # 1. 将当前任务类型记入短期记忆
+        # 如果任务类型发生变化，重置任务内操作计数器
+        if self.short_term_memory and self.short_term_memory[-1] != task_type:
+            self.action_count_in_task = 0
         self.short_term_memory.append(task_type)
+        self.action_count_in_task += 1
 
-        # 2. 模拟外部环境的随机变化
-        self._update_environment()
+        # 2. 模拟外部环境的随机变化 (基于调度)
+        if self.action_count >= self.next_env_update_action:
+            self._update_environment()
+            self._schedule_next_env_update()
+
+        # 更新当前游戏状态
+        if game_state:
+            self.game_state = game_state
 
         # 2. 根据操作结果更新心理和情绪状态
         self._update_psychology(success)
@@ -419,16 +526,24 @@ class HumanizedRandomizer:
         self.action_count += 1
         self._print_status_log(delay, delay_type)
 
+        # 极低概率模拟完全外部中断（与内部状态无关）
+        if random.random() < 0.0005:  # 每 2000 次操作约 1 次
+            external_pause = random.uniform(8, 40)
+            if self.debug:
+                print(f"[Humanizer] !! 外部中断：暂停 {external_pause:.1f} 秒 !!")
+            time.sleep(external_pause)
+            # 中断后重置部分状态（模拟“回神”）
+            self.focus = min(1.0, self.focus + random.uniform(0.1, 0.2))
+            self.patience = min(1.0, self.patience + random.uniform(0.1, 0.2))
+
         # 概率性地返回一个“失误”指令，要求调用方执行一次错误操作
         if random.random() < self._get_mistake_probability():
             return self._generate_mistake_command()
 
-        # 长期运行时，缓慢改变“人格”，防止行为模式固化
-        if (self.action_count %
-                random.randint(random.randint(800, 1000),
-                               random.randint(1000, 1200)) == 0):
-            # 原始值 900, 1100
+        # 长期运行时，缓慢改变“人格”，防止行为模式固化 (基于调度)
+        if self.action_count >= self.next_evolve_personality_action:
             self._evolve_personality()
+            self._schedule_next_evolve_personality()
 
         # v3.6: 极小概率触发“探索”行为
         if random.random() < self.exploration_rate:
@@ -454,6 +569,12 @@ class HumanizedRandomizer:
         self.learning_rate = max(random.uniform(0.4, 0.6),  # 原始值 0.5
                                  min(random.uniform(1.4, 1.6),  # 原始值 1.5
                                      self.learning_rate + drift))
+
+        # 极其缓慢地漂移 global_rhythm_factor
+        drift = random.uniform(-0.01, 0.01)
+        self.global_rhythm_factor += drift
+        self.global_rhythm_factor = max(
+            0.8, min(1.2, self.global_rhythm_factor))
 
         drift = random.uniform(-0.05, 0.05)
         self.fatigue_factor = max(random.uniform(0.4, 0.6),  # 原始值 0.5
@@ -489,7 +610,10 @@ class HumanizedRandomizer:
         # 疲劳导致犯错率上升
         fatigue_factor = (self.fatigue *
                           random.uniform(0.003, 0.007))  # 原始值 0.005
-        return base_prob + focus_factor + fatigue_factor
+        mistake_prob = base_prob + focus_factor + fatigue_factor
+        if self.game_state == "crisis":
+            mistake_prob += random.uniform(0.05, 0.15)  # 危机模式下大幅提升犯错率
+        return mistake_prob
 
     def _generate_mistake_command(self) -> dict:
         """
@@ -499,11 +623,26 @@ class HumanizedRandomizer:
         **影响因素:**
         - (无直接影响，仅根据当前状态返回值)
         """
+        if self.game_state == "crisis":
+            # 危机模式下，失误类型偏向于 double_action
+            return {"type": "double_action",
+                    "action_delay": random.uniform(0.02, 0.1)}
+
         # 从所有已注册的失误类型（基础+自定义）中随机选择一个。
         mistake_type = random.choice(list(self.mistake_templates.keys()))
         print(f"[Humanizer] 触发“失误”行为：{mistake_type}")
         # 调用对应的 lambda 函数生成指令。
         return self.mistake_templates[mistake_type]()
+
+    def _schedule_next_env_update(self):
+        """调度下一次环境更新的时间点。"""
+        self.next_env_update_action = (self.action_count +
+                                       random.randint(50, 200))
+
+    def _schedule_next_evolve_personality(self):
+        """调度下一次人格演化的时间点。"""
+        self.next_evolve_personality_action = (self.action_count +
+                                               random.randint(800, 1200))
 
     def _print_status_log(self, delay: float, delay_type: str):
         """以可视化的方式打印当前的状态日志。"""
@@ -539,33 +678,46 @@ class HumanizedRandomizer:
 
     # --- Initialization Refactoring (v3.6) ---
 
-    def _setup_scene_config(self, scene: str):
+    def _setup_player_profile_config(self, player_profile: str):
         """根据场景名称加载配置。"""
-        self.scene_configs = {
-            "default": {
+        self.player_profile_configs = {
+            "default": {  # 默认配置 (普通玩家)
+                # 基础失误率
                 "base_mistake_prob": 0.001,
-                "excited_success_threshold": random.randint(3, 7),  # 原始值 5
-                "frustrated_failure_threshold": random.randint(4, 8),  # 原始值 6
-                "active_rest_interval_min": random.randint(20, 40),  # 原始值 30
-                "active_rest_interval_max": random.randint(50, 70),  # 原始值 60
+                # 进入“兴奋”状态所需连续成功次数
+                "excited_success_threshold": random.randint(3, 7),
+                # 进入“烦躁”状态所需连续失败次数
+                "frustrated_failure_threshold": random.randint(4, 8),
+                # 主动休息最短间隔 (分钟)
+                "active_rest_interval_min": random.randint(20, 40),
+                # 主动休息最长间隔 (分钟)
+                "active_rest_interval_max": random.randint(50, 70),
             },
-            "high_precision": {
+            "high_precision": {  # 高精度配置 (高手)
+                # 基础失误率 (更低)
                 "base_mistake_prob": 0.0003,
-                "excited_success_threshold": random.randint(6, 10),  # 原始值 8
-                "frustrated_failure_threshold": random.randint(6, 10),  # 原始值 8
-                "active_rest_interval_min": random.randint(35, 55),  # 原始值 45
-                "active_rest_interval_max": random.randint(65, 85),  # 原始值 75
+                # 更难进入“兴奋”状态
+                "excited_success_threshold": random.randint(6, 10),
+                # 更难进入“烦躁”状态 (心态更好)
+                "frustrated_failure_threshold": random.randint(6, 10),
+                # 主动休息间隔更长 (更专注)
+                "active_rest_interval_min": random.randint(35, 55),
+                "active_rest_interval_max": random.randint(65, 85),
             },
-            "casual": {
+            "casual": {  # 休闲配置 (菜鸟/休闲玩家)
+                # 基础失误率 (更高)
                 "base_mistake_prob": 0.003,
-                "excited_success_threshold": random.randint(1, 5),  # 原始值 3
-                "frustrated_failure_threshold": random.randint(2, 6),  # 原始值 4
-                "active_rest_interval_min": random.randint(10, 30),  # 原始值 20
-                "active_rest_interval_max": random.randint(30, 50),  # 原始值 40
+                # 非常容易“兴奋”
+                "excited_success_threshold": random.randint(1, 5),
+                # 非常容易“烦躁” (心态更差)
+                "frustrated_failure_threshold": random.randint(2, 6),
+                # 主动休息间隔更短 (更容易分心)
+                "active_rest_interval_min": random.randint(10, 30),
+                "active_rest_interval_max": random.randint(30, 50),
             }
         }
-        self.config = self.scene_configs.get(
-            scene, self.scene_configs["default"]
+        self.config = self.player_profile_configs.get(
+            player_profile, self.player_profile_configs["default"]
         )
 
     def _initialize_personality_and_states(self, avg_rhythm_ms: int):
