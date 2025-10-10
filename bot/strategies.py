@@ -3,7 +3,7 @@ import random
 import time
 from core.dm_control import DmController
 from config.config import settings
-from bot.humanizer import HumanizedRandomizer
+from humanizer.main_humanizer import HumanizedRandomizer
 """
 本模块定义了所有具体的打怪策略。
 每个策略函数都接收 DmController 的实例和相关的事件对象作为参数。
@@ -110,6 +110,9 @@ class BaseStrategy:
             gs, 'target_monster_check_enabled', fallback=True)
         self.use_skills_enabled = s.get_boolean(
             gs, 'use_skills_enabled', fallback=True)
+        self.perform_monster_selection_enabled = s.get_boolean(
+            'MonsterHunting', 'PerformMonsterSelectionEnabled', fallback=True
+        )
 
         # --- 加载专业级战斗判断设置 ---
         self.monster_ownership_check_enabled = s.get_boolean(
@@ -693,14 +696,15 @@ class BaseStrategy:
     
     def should_perform_monster_selection(self) -> bool:
         """
-        判断当前是否应该执行选怪操作。
-        逻辑：
-        1. 必须在战斗地图。
-        2. 如果有红名怪物，则立即选怪。
-        3. 如果没有红名怪物，则有一定概率尝试选怪。
-        :return: True 如果应该选怪，False 否则。
+        判断是否应该进行选怪。
+        如果 PerformMonsterSelectionEnabled 为 False，则直接返回 True (强制选怪)。
+        否则，综合考虑当前地图、是否有红名怪物以及随机概率。
         """
-        # 1. 必须在战斗地图
+        if not self.perform_monster_selection_enabled:
+            logging.debug("配置强制选怪，直接返回 True。")
+            return True
+
+        # 1. 如果不在战斗地图，则不进行选怪
         if not self.is_in_combat_map():
             logging.debug("不在战斗地图，不进行选怪。")
             return False
@@ -733,7 +737,15 @@ class BaseStrategy:
 
             # --- 核心决策循环 ---
             # 每次循环开始时，都由 Humanizer 决定是否需要延迟或执行特殊操作
-            command = self.humanizer.wait(success=last_action_success)
+            current_game_state = ("combat_map" if self.is_in_combat_map()
+                                  else "waiting_for_mobs")
+            game_context = {}  # 暂时不添加 game_context，后续根据需要补充
+            command = self.humanizer.wait(
+                success=last_action_success,
+                task_type="monster_hunting_loop",
+                game_state=current_game_state,
+                game_context=game_context
+            )
             self._handle_mistake_command(command)
 
             # 步骤1: 检查是否应该进行选怪
@@ -762,7 +774,15 @@ class BaseStrategy:
                 last_action_success = False
                 # 调用 humanizer.wait 来获取人性化延迟
                 # 此时不进行选怪，可以视为一次“失败”的操作，让 humanizer 调整状态
-                self.humanizer.wait(success=False, task_type="idle")
+                current_game_state = ("combat_map" if self.is_in_combat_map()
+                                      else "waiting_for_mobs")
+                game_context = {}
+                self.humanizer.wait(
+                    success=False,
+                    task_type="no_monster_selected",
+                    game_state=current_game_state,
+                    game_context=game_context
+                )
                 continue
 
             # 4.2 怪物归属权
@@ -798,7 +818,15 @@ class BaseStrategy:
         """
         logging.info("------01------发起首次攻击...")
         self.normal_attack()  # 首先发起一次攻击
-        command = self.humanizer.wait(success=True, task_type="attack")
+        current_game_state = ("combat_map" if self.is_in_combat_map()
+                              else "waiting_for_mobs")
+        game_context = {}
+        command = self.humanizer.wait(
+            success=True,
+            task_type="attack",
+            game_state=current_game_state,
+            game_context=game_context
+        )
         self._handle_mistake_command(command)
 
         logging.info("------02------计算怪物血量第一次...")
@@ -817,7 +845,15 @@ class BaseStrategy:
             logging.info("------03------检查怪物是否死亡...")
             if self.is_monster_dead():
                 logging.info("怪物已死亡，结束攻击循环。")
-                self.humanizer.wait(success=True, task_type="combat_end")
+                current_game_state = ("combat_map" if self.is_in_combat_map()
+                                      else "waiting_for_mobs")
+                game_context = {}
+                self.humanizer.wait(
+                    success=True,
+                    task_type="combat_end",
+                    game_state=current_game_state,
+                    game_context=game_context
+                )
                 return
 
             # 5.2 检查目标是否丢失
@@ -857,7 +893,15 @@ class BaseStrategy:
                 self.normal_attack()
             logging.info("------07------开始攻击后的等待...")
             # 5.5 攻击后的等待
-            command = self.humanizer.wait(success=True, task_type="attack")
+            current_game_state = ("combat_map" if self.is_in_combat_map()
+                                  else "waiting_for_mobs")
+            game_context = {}
+            command = self.humanizer.wait(
+                success=True,
+                task_type="attack",
+                game_state=current_game_state,
+                game_context=game_context
+            )
             self._handle_mistake_command(command)
 
     def _handle_mistake_command(self, command: dict):

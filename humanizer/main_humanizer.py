@@ -41,7 +41,7 @@ class HumanizedRandomizer:
         self.mindset = MindsetAdvisor(self.config)
         self.env_sim = EnvironmentSimulator(time.time())
         
-        self.game_state = kwargs.get("initial_game_state", "idle")
+        self.game_state = kwargs.get("initial_game_state", "waiting_for_mobs")
         self.task_start_time = time.time()
         self._schedule_next_env_update()
         
