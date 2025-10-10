@@ -4,7 +4,7 @@ import collections
 import random
 import time
 import math
-from config import HumanizerConfig
+from .human_config import HumanizerConfig
 
 
 class HumanState:

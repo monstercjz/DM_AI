@@ -3,7 +3,7 @@
 import random
 from typing import Dict, Optional
 
-from state import HumanState
+from .state import HumanState
 
 
 class FollowUpActionProvider:

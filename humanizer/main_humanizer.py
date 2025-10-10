@@ -2,11 +2,11 @@
 
 import time
 import random
-from config import create_config, HumanizerConfig
-from state import HumanState
-from mindset import MindsetAdvisor
-from engine import BehaviorEngine
-from environment import EnvironmentSimulator
+from .human_config import create_config, HumanizerConfig
+from .state import HumanState
+from .mindset import MindsetAdvisor
+from .engine import BehaviorEngine
+from .environment import EnvironmentSimulator
 
 
 class HumanizedRandomizer:

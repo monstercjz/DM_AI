@@ -1,8 +1,8 @@
 # --- 模块: mindset.py ---
 
 import random
-from config import HumanizerConfig
-from state import HumanState
+from .human_config import HumanizerConfig
+from .state import HumanState
 
 
 class MindsetAdvisor:

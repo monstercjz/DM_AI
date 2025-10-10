@@ -3,13 +3,13 @@
 import random
 import time
 from typing import Dict
-from state import HumanState
-from config import HumanizerConfig
-from strategies import (
+from .state import HumanState
+from .human_config import HumanizerConfig
+from .strategies import (
     CalmDelayStrategy, ExcitedDelayStrategy, FrustratedDelayStrategy,
     ImpatientDelayStrategy, CrisisDelayStrategy, DelayStrategy
 )
-from action_strategies import FollowUpActionProvider
+from .action_strategies import FollowUpActionProvider
 
 
 class BehaviorEngine:

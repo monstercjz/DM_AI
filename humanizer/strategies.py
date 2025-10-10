@@ -3,7 +3,7 @@
 import random
 from abc import ABC, abstractmethod
 from typing import Dict
-from state import HumanState
+from .state import HumanState
 
 
 class DelayStrategy(ABC):
