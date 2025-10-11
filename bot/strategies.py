@@ -753,21 +753,23 @@ class BaseStrategy:
                 # 步骤1.1: 检查并补充状态 (如果需要)
                 if self.replenish_status_enabled:
                     self.check_and_replenish_status()
-
+                # 此处应该调用一次humanizer.wait，task_type为"select_monster"，实现一个概率性的随机时长度的延迟或者不延迟
                 # 步骤1.2: 选择怪物
                 logging.info("开始选择怪物...")
                 self.select_monster()
-
+                # 此处应该调用一次humanizer.wait，task_type为"select_monster"，实现一个概率性的随机时长度的延迟，时长不宜太长
                 # 步骤1.3: 判断选择结果
                 # 4.1 是否是目标怪物
                 if (self.target_monster_check_enabled and
                         not self.is_target_monster()):
                     logging.info("非目标怪物，重新选择。")
                     last_action_success = False
+                    # 此处应该调用一次humanizer.wait，game_context为"not_target"，产生一个可能性事件，进入了攻击循环
                     continue
                 
                 # 如果成功选择了目标怪物，则认为操作成功
                 last_action_success = True
+                # 此处应该调用一次humanizer.wait，根据目标名字来判断是否是boss，从而来确定game_state是否是boss_fight或者其他，game_state方便本次大循环后续使用
             else:
                 # 如果不应该选怪，则认为本次操作失败，并等待
                 logging.debug("当前不满足选怪条件，等待...")
@@ -790,6 +792,7 @@ class BaseStrategy:
                     not self.is_monster_owned()):
                 logging.warning("怪物不属于自己，重新选择。")
                 last_action_success = False
+                # 此处应该调用一次humanizer.wait，game_context为"not_target"，产生一个可能性事件，进入了攻击循环
                 continue
 
             # 4.3 备用存活检查
@@ -799,7 +802,8 @@ class BaseStrategy:
                 not self.monster_ownership_check_enabled
             )
             if should_run_backup_check and not self.is_monster_alive():
-                logging.info("备用检查: 怪物已死亡或未存活，重新选择。")
+                logging.info("备用检查: 怪物已死亡或未选择到目标，重新选择。")
+                # 此处应该调用一次humanizer.wait，game_context为"have_died"，产生一个可能性事件，多按了几下攻击键
                 last_action_success = False
                 continue
 
@@ -818,16 +822,7 @@ class BaseStrategy:
         """
         logging.info("------01------发起首次攻击...")
         self.normal_attack()  # 首先发起一次攻击
-        current_game_state = ("combat_map" if self.is_in_combat_map()
-                              else "waiting_for_mobs")
-        game_context = {}
-        command = self.humanizer.wait(
-            success=True,
-            task_type="attack",
-            game_state=current_game_state,
-            game_context=game_context
-        )
-        self._handle_mistake_command(command)
+        # 此处应该调用一次humanizer.wait，task_type为"random_key_press"，一个随机事件是，可能什么都没做，也可能是又多按了几次攻击键或者又直接按了选怪键
 
         logging.info("------02------计算怪物血量第一次...")
         attack_start_time = time.time()
@@ -845,21 +840,14 @@ class BaseStrategy:
             logging.info("------03------检查怪物是否死亡...")
             if self.is_monster_dead():
                 logging.info("怪物已死亡，结束攻击循环。")
-                current_game_state = ("combat_map" if self.is_in_combat_map()
-                                      else "waiting_for_mobs")
-                game_context = {}
-                self.humanizer.wait(
-                    success=True,
-                    task_type="combat_end",
-                    game_state=current_game_state,
-                    game_context=game_context
-                )
+                # 此处应该调用一次humanizer.wait，game_state变成"loot_opportunity",game_context为"boss_dead"
                 return
 
             # 5.2 检查目标是否丢失
             logging.info("------04------检查怪物是否丢失...")
             if self.target_lost_check_enabled and self.is_target_lost():
                 logging.warning("目标丢失，中断攻击并重新选择。")
+                # 此处应该调用一次humanizer.wait，task_type为"random_key_press"，一个随机事件是，可能什么都没做，也可能是又多按了几次攻击键或者又直接按了选怪键
                 return
 
             # 5.3 检查怪物血量是否卡住
@@ -873,36 +861,16 @@ class BaseStrategy:
                             f"怪物血量在 {self.monster_health_stuck_duration} "
                             "秒内几乎无变化，放弃目标。"
                         )
+                        # 此处应该调用一次humanizer.wait，task_type为"random_key_press"，一个随机事件是，可能什么都没做，也可能是又多按了几次攻击键或者又直接按了选怪键
                         return
                 else:
                     last_health = current_health
                     attack_start_time = time.time()
+                    # 此处应该调用一次humanizer.wait，game_content为"boss_attack"，一个随机事件是,可能使用技能或者什么都不做等待了小许时间
 
             # 5.4 攻击/技能决策
-            # 当 Humanizer 处于烦躁或不耐烦状态时，增加攻击频率
-            if self.humanizer.emotion_state in ['frustrated', 'impatient']:
-                force_attack_counter += 1
-
-            if force_attack_counter > 3:  # 连续烦躁则强制攻击
-                logging.info("------06------状态不佳，执行强制攻击。")
-                self.normal_attack()
-                force_attack_counter = 0
-            elif self.use_skills_enabled:
-                self.use_skills()
-            else:
-                self.normal_attack()
-            logging.info("------07------开始攻击后的等待...")
-            # 5.5 攻击后的等待
-            current_game_state = ("combat_map" if self.is_in_combat_map()
-                                  else "waiting_for_mobs")
-            game_context = {}
-            command = self.humanizer.wait(
-                success=True,
-                task_type="attack",
-                game_state=current_game_state,
-                game_context=game_context
-            )
-            self._handle_mistake_command(command)
+            # 此处应该调用一次humanizer.wait，task_type为"force_attack"，一个随机事件是，根据任务状态计算出一个概率是否要进行强制一次攻击或者多次攻击或者不强制攻击
+            # 后续创建一个功能函数获取怪物特殊状态，然后此处应该调用一次humanizer.wait，game_content为怪物的特殊状态，然后根据状态看是否产生具体动作指令
 
     def _handle_mistake_command(self, command: dict):
         """处理 Humanizer 返回的失误指令。"""
