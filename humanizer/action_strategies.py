@@ -19,13 +19,21 @@ class FollowUpActionProvider:
         根据唯一的决策路径获取后续动作。
         """
         # 决策路径以 task_type 为主
-        if task_type == "clearing_mobs":
-            return self._handle_clearing_mobs(state)
-        elif task_type == "move_unit":
-            return self._handle_move_unit(state)
-        else:
-            # 对于其他所有未定义的 task_type，执行通用失误判断
-            return self._handle_generic_mistake(state)
+        action_handlers = {
+            "clearing_mobs": self._handle_clearing_mobs,
+            "move_unit": self._handle_move_unit,
+            "select_monster": self._handle_select_monster,
+            "target_check": self._handle_target_check,
+            "ownership_check": self._handle_ownership_check,
+            "backup_alive_check": self._handle_backup_alive_check,
+            "first_attack": self._handle_first_attack,
+            "target_lost": self._handle_target_lost,
+            "health_stuck": self._handle_health_stuck,
+            "attack_loop": self._handle_attack_loop,
+            "monster_killed": self._handle_monster_killed,
+        }
+        handler = action_handlers.get(task_type, self._handle_generic_mistake)
+        return handler(state)
 
     def _handle_clearing_mobs(self, state: HumanState) -> Optional[Dict]:
         """处理清理小怪任务的后续动作。"""
@@ -66,5 +74,168 @@ class FollowUpActionProvider:
                 'type': 'mistake', 'action': 'wait',
                 'duration': random.uniform(1.0, 10.0),
                 'reason': 'generic_long_pause'
+            }
+        return None
+
+    def _handle_select_monster(self, state: HumanState) -> Optional[Dict]:
+        """
+        对应注释: 选怪前后，实现一个概率性的随机时长度的延迟或者不延迟。
+        """
+        # 专注度低或疲劳时，有概率产生一个短暂的“思考”延迟
+        if random.random() < (1 - state.focus) * 0.2 + state.fatigue * 0.1:
+            return {
+                'type': 'habit', 'action': 'wait',
+                'duration': random.uniform(0.15, 0.5),
+                'reason': 'selection_hesitation'
+            }
+        return None
+
+    def _handle_target_check(self, state: HumanState) -> Optional[Dict]:
+        """
+        对应注释: game_context为"not_target"，产生一个可能性事件，进入了攻击循环。
+        """
+        # 这是一个关键的“失误”模拟：玩家选错了怪，但没反应过来，直接攻击了。
+        # 这种失误在疲劳或分心时更容易发生。
+        trigger_chance = 0.1 + state.fatigue * 0.2 + (1 - state.focus) * 0.3
+        if random.random() < trigger_chance:
+            return {
+                'type': 'mistake',
+                'action': 'proceed_to_attack',  # 一个新的指令
+                'reason': 'failed_to_notice_wrong_target'
+            }
+        # 如果没有触发失误，则不返回任何指令，让主循环继续`continue`
+        return None
+
+    def _handle_ownership_check(self, state: HumanState) -> Optional[Dict]:
+        """
+        对应注释: game_context为"not_owned"，产生一个可能性事件，进入了攻击循环。
+        """
+        # 与上面类似，但概率可能稍低，因为归属问题通常更明显
+        trigger_chance = 0.05 + state.fatigue * 0.15 + (1 - state.focus) * 0.2
+        if random.random() < trigger_chance:
+            return {
+                'type': 'mistake',
+                'action': 'proceed_to_attack',
+                'reason': 'failed_to_notice_ownership'
+            }
+        return None
+
+    def _handle_backup_alive_check(self, state: HumanState) -> Optional[Dict]:
+        """
+        对应注释: game_context为"have_died"，产生一个可能性事件，多按了几下攻击键。
+        """
+        # 发现目标已死，但下意识地多按了几下攻击
+        trigger_chance = 0.2 + state.urgency * 0.3
+        if random.random() < trigger_chance:
+            return {
+                'type': 'mistake',
+                'action': 'extra_attack_press',  # 新指令
+                'presses': random.randint(1, 3),
+                'reason': 'instinctive_attack_on_dead_target'
+            }
+        return None
+
+    def _handle_first_attack(self, state: HumanState) -> Optional[Dict]:
+        """
+        对应注释: task_type为"first_attack"，可能什么都没做，也可能是又多按了几次攻击键或者又直接按了选怪键。
+        """
+        # 这是一个复合可能性的场景
+        roll = random.random()
+        # 30%概率多按几下攻击
+        if roll < 0.3:
+            return {
+                'type': 'habit',
+                'action': 'extra_attack_press',
+                'presses': random.randint(1, 2),
+                'reason': 'attack_confirmation_press'
+            }
+        # 10%概率误触了选怪键
+        elif roll < 0.4:
+            return {
+                'type': 'mistake',
+                'action': 'accidental_select_monster',  # 新指令
+                'reason': 'fat_finger_selection_key'
+            }
+        # 60%概率什么都不做
+        else:
+            return None
+
+    def _handle_target_lost(self, state: HumanState) -> Optional[Dict]:
+        """
+        对应注释: 目标丢失，可能什么都没做，也可能是又多按了几次攻击键或者又直接按了选怪键。
+        """
+        # 与上面类似，但反应可能更激烈
+        roll = random.random()
+        # 40%概率多按几下攻击（试图把目标打出来）
+        if roll < 0.4:
+            return {
+                'type': 'mistake',
+                'action': 'extra_attack_press',
+                'presses': random.randint(1, 3),
+                'reason': 'frantic_attack_on_lost_target'
+            }
+        # 15%概率直接按选怪
+        elif roll < 0.55:
+            return {
+                'type': 'mistake',
+                'action': 'accidental_select_monster',
+                'reason': 'panic_selection'
+            }
+        # 45%概率什么都不做（愣住了）
+        else:
+            return None
+
+    def _handle_health_stuck(self, state: HumanState) -> Optional[Dict]:
+        """
+        对应注释: 血量卡住，可能什么都没做，也可能是又多按了几次攻击键或者又直接按了选怪键。
+        """
+        # 玩家发现打不动怪，可能会烦躁地乱按
+        roll = random.random()
+        # 50%概率狂按攻击
+        if roll < 0.5:
+            return {
+                'type': 'mistake',
+                'action': 'extra_attack_press',
+                'presses': random.randint(2, 4),
+                'reason': 'frustration_from_stuck_health'
+            }
+        # 10%概率试图切换目标
+        elif roll < 0.6:
+            return {
+                'type': 'mistake',
+                'action': 'accidental_select_monster',
+                'reason': 'giving_up_and_switching_target'
+            }
+        # 40%概率什么都不做（观察情况）
+        else:
+            return None
+
+    def _handle_attack_loop(self, state: HumanState) -> Optional[Dict]:
+        """
+        对应注释: 攻击/技能决策，根据任务状态计算出一个概率是否要进行强制一次攻击或者多次攻击或者不强制攻击。
+        """
+        # 模拟常规攻击中的节奏变化，可能会有额外的攻击冲动
+        # 紧迫感越高，越可能连击
+        trigger_chance = state.urgency * 0.2
+        if random.random() < trigger_chance:
+            return {
+                'type': 'habit',
+                'action': 'extra_attack_press',
+                'presses': 1,
+                'reason': 'attack_rhythm_burst'
+            }
+        return None
+
+    def _handle_monster_killed(self, state: HumanState) -> Optional[Dict]:
+        """
+        对应注释: 怪物死亡，game_state变成"loot_opportunity", game_context为"boss_dead"。
+        这个主要由主循环处理状态变化，这里只模拟可能的后续动作。
+        """
+        # 战斗结束后可能会有一个短暂的停顿来确认死亡或准备拾取
+        if random.random() < 0.8:  # 很高概率会停一下
+            return {
+                'type': 'habit', 'action': 'wait',
+                'duration': random.uniform(0.2, 0.6),
+                'reason': 'post_combat_loot_check_pause'
             }
         return None
