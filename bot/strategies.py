@@ -801,10 +801,7 @@ class BaseStrategy:
                 command = self.humanizer.wait(
                     success=True,
                     task_type="target_confirm",
-                    game_state=new_game_state,
-                    game_context={
-                        "monster_name": monster_name, "is_boss": is_boss
-                    }
+                    game_state=new_game_state
                 )
                 self._handle_humanizer_command(command)
                 current_game_state = new_game_state  # 更新当前循环的游戏状态
