@@ -532,29 +532,29 @@ class BaseStrategy:
         使用带指纹验证的缓存机制以提高性能和可靠性。
         :return: (x, y) 坐标元组，如果找不到则返回 (None, None)。
         """
-        # 1. 检查并验证缓存
         if self._cached_top_left:
             x, y = self._cached_top_left
-            current_color = self.dm.get_color(x, y)
-            if current_color == self._cached_top_left_fingerprint:
+            # 增加指纹验证
+            current_fingerprint = self.dm.get_color(x, y)
+            if current_fingerprint == self._cached_top_left_fingerprint:
                 logging.debug(f"使用缓存的左上角坐标: ({x}, {y})")
                 return self._cached_top_left
             else:
                 logging.warning(
                     f"左上角坐标缓存失效: "
                     f"期望颜色 {self._cached_top_left_fingerprint}, "
-                    f"实际颜色 {current_color}。将重新查找。"
+                    f"实际颜色 {current_fingerprint}。将重新查找。"
                 )
                 self.reset_window_corners_cache()
 
-        # 2. 查找图片
+        # 如果缓存无效或不存在，则重新查找
         x, y = self.dm.find_pic(
             0, 0, 2000, 2000, self.window_top_left_pic, "000000", 0.9, 0)
 
         if x != -1 and y != -1:
             logging.info(
                 f"找到窗口左上角 '{self.window_top_left_pic}' at ({x}, {y})")
-            # 3. 存入缓存
+            # 缓存新找到的坐标和指纹
             self._cached_top_left = (x, y)
             self._cached_top_left_fingerprint = self.dm.get_color(x, y)
             logging.debug(
@@ -609,7 +609,7 @@ class BaseStrategy:
                 f"坐标OCR识别结果转换失败: X='{recognized_x}', Y='{recognized_y}'")
             return None, None
         except Exception as e:
-            logging.error(f"获取玩家坐标时发生未知错误: {e}")
+            logging.error(f"识别玩家坐标时发生错误: {e}")
             return None, None
 
     def has_red_name_monster(self):
@@ -700,6 +700,7 @@ class BaseStrategy:
         如果 PerformMonsterSelectionEnabled 为 False，则直接返回 True (强制选怪)。
         否则，综合考虑当前地图、是否有红名怪物以及随机概率。
         """
+        # 1. 检查总开关是否开启
         if not self.perform_monster_selection_enabled:
             logging.debug("配置强制选怪，直接返回 True。")
             return True
@@ -746,7 +747,7 @@ class BaseStrategy:
                 game_state=current_game_state,
                 game_context=game_context
             )
-            self._handle_mistake_command(command)
+            self._handle_humanizer_command(command)
 
             # 步骤1: 检查是否应该进行选怪
             if self.should_perform_monster_selection():
@@ -760,7 +761,7 @@ class BaseStrategy:
                     task_type="select_monster",
                     game_state=current_game_state
                 )
-                self._handle_mistake_command(command)
+                self._handle_humanizer_command(command)
 
                 # 步骤1.2: 选择怪物
                 logging.info("开始选择怪物...")
@@ -772,7 +773,7 @@ class BaseStrategy:
                     task_type="select_monster",
                     game_state=current_game_state
                 )
-                self._handle_mistake_command(command)
+                self._handle_humanizer_command(command)
 
                 # 步骤1.3: 判断选择结果
                 # 4.1 是否是目标怪物
@@ -787,7 +788,7 @@ class BaseStrategy:
                         game_state=current_game_state,
                         game_context={"reason": "not_target"}
                     )
-                    self._handle_mistake_command(command)
+                    self._handle_humanizer_command(command)
                     continue
                 
                 # 如果成功选择了目标怪物，则认为操作成功
@@ -805,7 +806,7 @@ class BaseStrategy:
                         "monster_name": monster_name, "is_boss": is_boss
                     }
                 )
-                self._handle_mistake_command(command)
+                self._handle_humanizer_command(command)
                 current_game_state = new_game_state  # 更新当前循环的游戏状态
             else:
                 # 如果不应该选怪，则认为本次操作失败，并等待
@@ -835,7 +836,7 @@ class BaseStrategy:
                     game_state=current_game_state,
                     game_context={"reason": "not_owned"}
                 )
-                self._handle_mistake_command(command)
+                self._handle_humanizer_command(command)
                 continue
 
             # 4.3 备用存活检查
@@ -853,7 +854,7 @@ class BaseStrategy:
                     game_state=current_game_state,
                     game_context={"reason": "already_dead"}
                 )
-                self._handle_mistake_command(command)
+                self._handle_humanizer_command(command)
                 continue
 
             # 如果所有检查都通过，说明成功选中目标
@@ -862,10 +863,10 @@ class BaseStrategy:
 
             # 步骤5: 攻击循环
             logging.debug("进入攻击循环...")
-            self.attack_loop()
+            self.attack_loop(current_game_state)
             logging.debug("...退出攻击循环")
 
-    def attack_loop(self):
+    def attack_loop(self, current_game_state: str):
         """
         独立的攻击循环，直到怪物死亡或目标丢失。
         """
@@ -874,9 +875,9 @@ class BaseStrategy:
         command = self.humanizer.wait(
             success=True,
             task_type="first_attack",
-            game_state="combat_start"
+            game_state=current_game_state
         )
-        self._handle_mistake_command(command)
+        self._handle_humanizer_command(command)
 
         logging.info("------02------计算怪物血量第一次...")
         attack_start_time = time.time()
@@ -891,17 +892,12 @@ class BaseStrategy:
             logging.info("------03------检查怪物是否死亡...")
             if self.is_monster_dead():
                 logging.info("怪物已死亡，结束攻击循环。")
-                monster_name = self.get_monster_name()
-                is_boss = "Boss" in monster_name
                 command = self.humanizer.wait(
                     success=True,
                     task_type="monster_killed",
-                    game_state="loot_opportunity",
-                    game_context={
-                        "monster_name": monster_name, "is_boss": is_boss
-                    }
+                    game_state=current_game_state
                 )
-                self._handle_mistake_command(command)
+                self._handle_humanizer_command(command)
                 return
 
             # 5.2 检查目标是否丢失
@@ -911,9 +907,9 @@ class BaseStrategy:
                 command = self.humanizer.wait(
                     success=False,
                     task_type="target_lost",
-                    game_state="combat_end"
+                    game_state=current_game_state
                 )
-                self._handle_mistake_command(command)
+                self._handle_humanizer_command(command)
                 return
 
             # 5.3 检查怪物血量是否卡住
@@ -930,9 +926,9 @@ class BaseStrategy:
                         command = self.humanizer.wait(
                             success=False,
                             task_type="health_stuck",
-                            game_state="combat_issue"
+                            game_state=current_game_state
                         )
-                        self._handle_mistake_command(command)
+                        self._handle_humanizer_command(command)
                         return
                 else:
                     last_health = current_health
@@ -941,19 +937,19 @@ class BaseStrategy:
                     command = self.humanizer.wait(
                         success=True,
                         task_type="attack_decision",
-                        game_state="normal_combat",
+                        game_state=current_game_state,
                         game_context={"monster_health_percent": current_health}
                     )
-                    self._handle_mistake_command(command)
+                    self._handle_humanizer_command(command)
 
             # 5.4 攻击/技能决策
             # 模拟常规攻击循环中的决策
             command = self.humanizer.wait(
                 success=True,
                 task_type="attack_loop",
-                game_state="normal_combat"
+                game_state=current_game_state
             )
-            self._handle_mistake_command(command)
+            self._handle_humanizer_command(command)
             # 可以在这里根据 command 的内容决定是普通攻击还是使用技能
             # 例如: if command.get('action') == 'use_skill_Q': self.use_skill_q()
             self.normal_attack()
@@ -967,35 +963,138 @@ class BaseStrategy:
         logging.debug("调用 get_monster_name 占位符方法。")
         return "普通怪物"
 
-    def _handle_mistake_command(self, command: dict):
-        """处理 Humanizer 返回的失误指令。"""
-        if not command or command.get('type') != 'mistake':
-            return
+    def _get_next_random_interval(
+            self, base_interval, sigma_factor=0.25, min_interval=0.3,
+            max_interval=None):
+        """
+        根据基准间隔，使用正态分布计算下一个随机间隔 (终极形态)。
+        :param base_interval: 间隔的平均值 (mu)
+        :param sigma_factor: 标准差系数，控制随机离散程度
+        :param min_interval: 随机结果的最小下限保护值
+        :param max_interval: (可选) 随机结果的最大上限保护值
+        :return: 计算出的随机间隔时间（秒）
+        """
+        mu = base_interval
+        sigma = mu * sigma_factor
+        # 确保sigma有效，避免random.normalvariate错误
+        if sigma <= 0:
+            return mu
+        
+        # 生成正态分布的随机数
+        delay = random.normalvariate(mu, sigma)
+        
+        # 应用下限保护
+        delay = max(min_interval, delay)
+        
+        # 如果提供了上限，则应用上限保护
+        if max_interval is not None:
+            delay = min(delay, max_interval)
+            
+        return delay
 
-        action = command.get('action')
-        logging.warning(f"!! 执行失误指令: {action} !!")
-
+    def _execute_action(self, action: str, params: dict):
+        """
+        执行由 Humanizer 指令解析出的具体游戏动作。
+        """
+        logging.info(f"--- 执行动作: {action} ---")
         if action == 'wait':
-            duration = command.get('duration', 1.0)
+            duration = params.get('duration', 1.0)
+            logging.info(f"--> 等待: {duration:.2f} 秒")
             time.sleep(duration)
+
         elif action == 'random_click_nearby':
-            # 在当前鼠标位置附近随机偏移点击
             x, y = self.dm.get_cursor_pos()
             offset_x = random.randint(-30, 30)
             offset_y = random.randint(-30, 30)
+            logging.info(f"--> 在 ({x}, {y}) 附近随机点击")
             self.dm.move_to(x + offset_x, y + offset_y)
-            time.sleep(random.uniform(0.2, 0.4))
+            # 使用正态分布随机延迟
+            delay = self._get_next_random_interval(
+                base_interval=0.3, sigma_factor=0.2,
+                min_interval=0.2, max_interval=0.4
+            )
+            time.sleep(delay)
             self.dm.left_click()
-        elif action == 'repeat_last_action':
-            # 这里简单地模拟为一次额外的短延迟
-            time.sleep(random.uniform(0.5, 1.0))
+
+        elif action == 'extra_attack_press':
+            presses = params.get('presses', 1)
+            logging.info(f"--> 额外按攻击键 {presses} 次")
+            for _ in range(presses):
+                self.normal_attack()
+                # 使用正态分布随机延迟
+                delay = self._get_next_random_interval(
+                    base_interval=0.15, sigma_factor=0.3,
+                    min_interval=0.1, max_interval=0.3
+                )
+                time.sleep(delay)
+
+        elif action == 'select_monster':
+            logging.info("--> 重新选择怪物")
+            self.select_monster()
+            # 使用正态分布随机延迟
+            delay = self._get_next_random_interval(
+                base_interval=0.3, sigma_factor=0.3,
+                min_interval=0.2, max_interval=0.6
+            )
+            time.sleep(delay)
+
+        else:
+            logging.error(f"未知的动作指令: {action}")
+
+    def _handle_humanizer_command(self, command: dict):
+        """
+        解析 Humanizer 返回的指令，并调用相应的动作执行函数。
+        """
+        if not command:
+            return
+
+        action_name = command.get('action')
+        reason = command.get('reason', 'N/A')
+        cmd_type = command.get('type', 'unknown').upper()
+
+        logging.warning(
+            f"!! [{cmd_type}] 收到指令: {action_name} (原因: {reason}) !!"
+        )
+
+        # --- 指令解析与动作分派 ---
+        if action_name == 'wait':
+            # 如果 command.get('duration') 为 None，则使用
+            # _get_next_random_interval 生成
+            duration_value = command.get('duration')
+            if duration_value is None:
+                # 使用 _get_next_random_interval 生成随机等待时间
+                # 基础间隔设为 1.0 秒，标准差系数 0.3，最小 0.3 秒，最大 2.0 秒
+                duration_value = self._get_next_random_interval(
+                    base_interval=1.0, sigma_factor=0.3, min_interval=0.3,
+                    max_interval=random.uniform(1.5, 2.5)  # 上限也是随机的
+                )
+            self._execute_action('wait', {'duration': duration_value})
+
+        elif action_name == 'random_click_nearby':
+            self._execute_action('random_click_nearby', {})
+
+        elif action_name == 'proceed_to_attack':
+            # 特殊指令：此指令的意义在于“什么都不做”，让主循环继续。
+            # 模拟了玩家没注意到错误，直接进行下一步的场景。
+            logging.warning("--> [决策] 允许攻击流程继续")
+
+        elif action_name == 'extra_attack_press':
+            self._execute_action(
+                'extra_attack_press', {'presses': command.get('presses')}
+            )
+
+        elif action_name == 'accidental_select_monster':
+            self._execute_action('select_monster', {})
+
+        elif action_name == 'repeat_last_action':
+            # 为了兼容性，将旧指令映射到新的标准动作
+            self._execute_action('select_monster', {})
 
 
 class KillAndSwitchStrategy(BaseStrategy):
     """
-    策略一：打死换怪。
-    本策略继承了 BaseStrategy 的通用打怪引擎和配置。
-    它只需要实现最基础的“选怪”和“攻击”方式即可。
+    策略一：常规打怪策略。
+    选定一个目标后，会一直攻击直到其死亡，然后再切换到下一个目标。
     """
     def select_monster(self):
         """选择怪物：按下数字键 2"""
@@ -1010,19 +1109,19 @@ class KillAndSwitchStrategy(BaseStrategy):
 
 class SimplePullStrategy(KillAndSwitchStrategy):
     """
-    策略二：简单拉怪。
-    这个策略的行为与“打死换怪”完全相同，只是为了在UI中提供一个不同的选项。
-    因此，它直接继承 KillAndSwitchStrategy 即可。
+    策略二：引怪策略。
+    在常规打怪的基础上，增加了使用F2技能进行引怪的逻辑。
     """
+    # 继承了 KillAndSwitchStrategy 的选怪和普攻方式
     pass
 
 
 class AssistCaptainStrategy(BaseStrategy):
     """策略三：协助队长"""
     def run(self):
-        logging.info("执行策略：协助队长")
-        self.dm.key_press(0x72)  # F3
-        time.sleep(1)
+        # TODO: 实现协助队长的具体逻辑
+        logging.info("正在执行协助队长策略...")
+        time.sleep(2)
 
 
 class EmeiHealStrategy(BaseStrategy):

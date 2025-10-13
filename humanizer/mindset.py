@@ -3,6 +3,7 @@
 import random
 from .human_config import HumanizerConfig
 from .state import HumanState
+from .action_strategies import FollowUpActionProvider
 
 
 class MindsetAdvisor:
@@ -14,33 +15,24 @@ class MindsetAdvisor:
     """
     def __init__(self, config: HumanizerConfig):
         self.config = config
+        self.action_provider = FollowUpActionProvider()
 
     def should_deviate_from_task(
         self, state: HumanState, game_context: dict
-    ) -> tuple[str or None, float]:
+    ) -> dict or None:
         """
-        判断虚拟人格是否应该偏离当前任务（动机驱动）。
+        根据游戏上下文，调用 Action Provider 获取偏离行为指令。
         Args:
             state (HumanState): 当前的虚拟人格状态。
             game_context (dict): 额外的游戏上下文信息。
         Returns:
-            tuple[str or None, float]: 如果偏离，返回偏离原因（str）和持续时间（float）；
-                                        否则返回 (None, 0.0)。
+            dict or None: 如果触发了偏离行为，返回完整的动作指令字典；否则返回 None。
         """
-        # 沉浸式动机：有小概率因欣赏风景而偏离
-        if (self.config.motivation_type == "immersion" and
-                random.random() < 0.01):
-            duration = random.uniform(
-                *self.config.long_delays.admire_scenery_duration)
-            return "admire_scenery", duration
-        # 社交动机：收到聊天消息时有概率回复
-        if (self.config.motivation_type == "social" and
-                game_context.get("chat_message_received")):
-            if random.random() < 0.5:
-                duration = random.uniform(
-                    *self.config.long_delays.reply_to_chat_duration)
-                return "reply_to_chat", duration
-        return None, 0.0
+        task_type = game_context.get("task_type")
+        if not task_type:
+            return None
+
+        return self.action_provider.get_action(state, task_type)
 
     def get_failure_response(self, state: HumanState) -> dict or None:
         """

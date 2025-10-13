@@ -132,16 +132,16 @@ class HumanizedRandomizer:
             self._schedule_next_env_update()
 
         # 2. 心智模型决策: 是否偏离任务
-        reason, duration = self.mindset.should_deviate_from_task(
+        deviation_action = self.mindset.should_deviate_from_task(
             self.state, game_context)
-        if reason:
+        if deviation_action:
+            duration = deviation_action.get("duration", 0.0)
+            reason = deviation_action.get("reason", "unknown_deviation")
             print(f"[Mindset] 动机驱动: 因'{reason}'偏离任务 {duration:.1f}s")
-            time.sleep(duration)
+            if duration > 0:
+                time.sleep(duration)
             self.state.focus *= 0.9
-            return {
-                'action': 'wait', 'duration': duration,
-                'reason': f'deviate: {reason}'
-            }
+            return deviation_action
 
         # 3. 场景影响：应用游戏场景对内部状态的直接影响
         if self.game_state:
@@ -211,6 +211,7 @@ class HumanizedRandomizer:
         # 返回包含所有延迟信息的字典
         return {
             'action': 'wait',
+            'duration': delay + hold_duration,  # 添加 duration 字段
             'think_delay': delay,
             'hold_duration': hold_duration,
             'delay_type': delay_type
