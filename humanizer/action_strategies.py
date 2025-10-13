@@ -1,5 +1,6 @@
 # --- 模块: action_strategies.py ---
 
+import logging
 import random
 from typing import Dict, Optional
 
@@ -42,20 +43,39 @@ class FollowUpActionProvider:
         if random.random() < trigger_chance:
             action_type = random.choice(["repeat", "hesitate"])
             if action_type == "repeat":
-                return {'type': 'mistake', 'action': 'repeat_last_action'}
-            else:
-                return {
-                    'type': 'mistake', 'action': 'wait',
-                    'duration': random.uniform(0.3, 0.8),
-                    'reason': 'target_switch_hesitation'
+                result = {
+                    'type': 'mistake',
+                    'action': 'repeat_last_action',
+                    'params': {'reason': 'repeat_last_action'}
                 }
+                logging.debug(f"FollowUpActionProvider: 返回 {result}")
+                return result
+            else:
+                result = {
+                    'type': 'mistake',
+                    'action': 'wait',
+                    'params': {
+                        'duration': random.uniform(0.3, 0.8),
+                        'reason': 'target_switch_hesitation'
+                    }
+                }
+                logging.debug(f"FollowUpActionProvider: 返回 {result}")
+                return result
+        logging.debug("FollowUpActionProvider: 未返回动作。")
         return None
 
     def _handle_move_unit(self, state: HumanState) -> Optional[Dict]:
         """处理移动单位任务的后续动作。"""
         trigger_chance = (1 - state.focus) * 0.4 + state.fatigue * 0.2
         if random.random() < trigger_chance:
-            return {'type': 'mistake', 'action': 'random_click_nearby'}
+            result = {
+                'type': 'mistake',
+                'action': 'random_click_nearby',
+                'params': {'reason': 'random_click_nearby'}
+            }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
+        logging.debug("FollowUpActionProvider: 未返回动作。")
         return None
 
     def _handle_generic_mistake(self, state: HumanState) -> Optional[Dict]:
@@ -70,11 +90,17 @@ class FollowUpActionProvider:
 
         if random.random() < trigger_chance:
             # 根据新要求，通用后备动作固定为1到10秒的等待
-            return {
-                'type': 'mistake', 'action': 'wait',
-                'duration': random.uniform(1.0, 10.0),
-                'reason': 'generic_long_pause'
+            result = {
+                'type': 'mistake',
+                'action': 'wait',
+                'params': {
+                    'duration': random.uniform(1.0, 10.0),
+                    'reason': 'generic_long_pause'
+                }
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
+        logging.debug("FollowUpActionProvider: 未返回动作。")
         return None
 
     def _handle_select_monster(self, state: HumanState) -> Optional[Dict]:
@@ -83,11 +109,17 @@ class FollowUpActionProvider:
         """
         # 专注度低或疲劳时，有概率产生一个短暂的“思考”延迟
         if random.random() < (1 - state.focus) * 0.2 + state.fatigue * 0.1:
-            return {
-                'type': 'habit', 'action': 'wait',
-                'duration': random.uniform(0.15, 0.5),
-                'reason': 'selection_hesitation'
+            result = {
+                'type': 'habit',
+                'action': 'wait',
+                'params': {
+                    'duration': random.uniform(0.15, 0.5),
+                    'reason': 'selection_hesitation'
+                }
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
+        logging.debug("FollowUpActionProvider: 未返回动作。")
         return None
 
     def _handle_target_check(self, state: HumanState) -> Optional[Dict]:
@@ -98,12 +130,15 @@ class FollowUpActionProvider:
         # 这种失误在疲劳或分心时更容易发生。
         trigger_chance = 0.1 + state.fatigue * 0.2 + (1 - state.focus) * 0.3
         if random.random() < trigger_chance:
-            return {
+            result = {
                 'type': 'mistake',
                 'action': 'proceed_to_attack',  # 一个新的指令
-                'reason': 'failed_to_notice_wrong_target'
+                'params': {'reason': 'failed_to_notice_wrong_target'}
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
         # 如果没有触发失误，则不返回任何指令，让主循环继续`continue`
+        logging.debug("FollowUpActionProvider: 未返回动作。")
         return None
 
     def _handle_ownership_check(self, state: HumanState) -> Optional[Dict]:
@@ -113,11 +148,14 @@ class FollowUpActionProvider:
         # 与上面类似，但概率可能稍低，因为归属问题通常更明显
         trigger_chance = 0.05 + state.fatigue * 0.15 + (1 - state.focus) * 0.2
         if random.random() < trigger_chance:
-            return {
+            result = {
                 'type': 'mistake',
                 'action': 'proceed_to_attack',
-                'reason': 'failed_to_notice_ownership'
+                'params': {'reason': 'failed_to_notice_ownership'}
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
+        logging.debug("FollowUpActionProvider: 未返回动作。")
         return None
 
     def _handle_backup_alive_check(self, state: HumanState) -> Optional[Dict]:
@@ -127,12 +165,17 @@ class FollowUpActionProvider:
         # 发现目标已死，但下意识地多按了几下攻击
         trigger_chance = 0.2 + state.urgency * 0.3
         if random.random() < trigger_chance:
-            return {
+            result = {
                 'type': 'mistake',
                 'action': 'extra_attack_press',  # 新指令
-                'presses': random.randint(1, 3),
-                'reason': 'instinctive_attack_on_dead_target'
+                'params': {
+                    'presses': random.randint(1, 3),
+                    'reason': 'instinctive_attack_on_dead_target'
+                }
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
+        logging.debug("FollowUpActionProvider: 未返回动作。")
         return None
 
     def _handle_first_attack(self, state: HumanState) -> Optional[Dict]:
@@ -143,21 +186,28 @@ class FollowUpActionProvider:
         roll = random.random()
         # 30%概率多按几下攻击
         if roll < 0.3:
-            return {
+            result = {
                 'type': 'habit',
                 'action': 'extra_attack_press',
-                'presses': random.randint(1, 2),
-                'reason': 'attack_confirmation_press'
+                'params': {
+                    'presses': random.randint(1, 2),
+                    'reason': 'attack_confirmation_press'
+                }
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
         # 10%概率误触了选怪键
         elif roll < 0.4:
-            return {
+            result = {
                 'type': 'mistake',
                 'action': 'accidental_select_monster',  # 新指令
-                'reason': 'fat_finger_selection_key'
+                'params': {'reason': 'fat_finger_selection_key'}
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
         # 60%概率什么都不做
         else:
+            logging.debug("FollowUpActionProvider: 未返回动作。")
             return None
 
     def _handle_target_lost(self, state: HumanState) -> Optional[Dict]:
@@ -168,21 +218,28 @@ class FollowUpActionProvider:
         roll = random.random()
         # 40%概率多按几下攻击（试图把目标打出来）
         if roll < 0.4:
-            return {
+            result = {
                 'type': 'mistake',
                 'action': 'extra_attack_press',
-                'presses': random.randint(1, 3),
-                'reason': 'frantic_attack_on_lost_target'
+                'params': {
+                    'presses': random.randint(1, 3),
+                    'reason': 'frantic_attack_on_lost_target'
+                }
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
         # 15%概率直接按选怪
         elif roll < 0.55:
-            return {
+            result = {
                 'type': 'mistake',
                 'action': 'accidental_select_monster',
-                'reason': 'panic_selection'
+                'params': {'reason': 'panic_selection'}
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
         # 45%概率什么都不做（愣住了）
         else:
+            logging.debug("FollowUpActionProvider: 未返回动作。")
             return None
 
     def _handle_health_stuck(self, state: HumanState) -> Optional[Dict]:
@@ -193,21 +250,28 @@ class FollowUpActionProvider:
         roll = random.random()
         # 50%概率狂按攻击
         if roll < 0.5:
-            return {
+            result = {
                 'type': 'mistake',
                 'action': 'extra_attack_press',
-                'presses': random.randint(2, 4),
-                'reason': 'frustration_from_stuck_health'
+                'params': {
+                    'presses': random.randint(2, 4),
+                    'reason': 'frustration_from_stuck_health'
+                }
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
         # 10%概率试图切换目标
         elif roll < 0.6:
-            return {
+            result = {
                 'type': 'mistake',
                 'action': 'accidental_select_monster',
-                'reason': 'giving_up_and_switching_target'
+                'params': {'reason': 'giving_up_and_switching_target'}
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
         # 40%概率什么都不做（观察情况）
         else:
+            logging.debug("FollowUpActionProvider: 未返回动作。")
             return None
 
     def _handle_attack_loop(self, state: HumanState) -> Optional[Dict]:
@@ -218,12 +282,17 @@ class FollowUpActionProvider:
         # 紧迫感越高，越可能连击
         trigger_chance = state.urgency * 0.2
         if random.random() < trigger_chance:
-            return {
+            result = {
                 'type': 'habit',
                 'action': 'extra_attack_press',
-                'presses': 1,
-                'reason': 'attack_rhythm_burst'
+                'params': {
+                    'presses': 1,
+                    'reason': 'attack_rhythm_burst'
+                }
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
+        logging.debug("FollowUpActionProvider: 未返回动作。")
         return None
 
     def _handle_monster_killed(self, state: HumanState) -> Optional[Dict]:
@@ -233,9 +302,15 @@ class FollowUpActionProvider:
         """
         # 战斗结束后可能会有一个短暂的停顿来确认死亡或准备拾取
         if random.random() < 0.8:  # 很高概率会停一下
-            return {
-                'type': 'habit', 'action': 'wait',
-                'duration': random.uniform(0.2, 0.6),
-                'reason': 'post_combat_loot_check_pause'
+            result = {
+                'type': 'habit',
+                'action': 'wait',
+                'params': {
+                    'duration': random.uniform(0.2, 0.6),
+                    'reason': 'post_combat_loot_check_pause'
+                }
             }
+            logging.debug(f"FollowUpActionProvider: 返回 {result}")
+            return result
+        logging.debug("FollowUpActionProvider: 未返回动作。")
         return None

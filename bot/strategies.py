@@ -56,7 +56,9 @@ class BaseStrategy:
         gs = 'GameSettings'
         self.target_monsters = s.get_list(gs, 'target_monsters', fallback=[])
         self.boss_monsters = s.get_list(gs, 'boss_monsters', fallback=[])
-        self.monster_name_area = s.get_tuple_int(gs, 'monster_name_area')
+        self.monster_name_area_offset = s.get_tuple_int(
+            gs, 'monster_name_area_offset'
+        )
         self.monster_name_color = s.get(gs, 'monster_name_color')
 
         self.monster_health_color = s.get(gs, 'monster_health_color')
@@ -207,33 +209,57 @@ class BaseStrategy:
 
     def is_target_monster(self):
         """
+        通过查找定位图标并根据其相对偏移区域来识别怪物名称，
         判断当前目标是否是需要攻击的怪物，并检查它是否为BOSS。
         返回一个元组 (is_target, is_boss)。
         """
         is_target = False
         is_boss = False
-        recognized_text = self.dm.ocr_ex(
-            self.monster_name_area, self.monster_name_color, 0.9)
 
-        if not recognized_text:
-            logging.info("未能识别到怪物名称。")
+        # 步骤1: 获取基准坐标
+        base_x, base_y = self.get_window_top_left_corner()
+
+        # 步骤2: 处理获取坐标失败的情况
+        if base_x is None:
+            logging.warning("怪物名称识别: 未能获取窗口左上角坐标，无法识别怪物。")
             return is_target, is_boss
 
-        logging.info(f"识别到怪物名称: {recognized_text}")
+        # 步骤3: 计算动态的OCR区域
+        x1 = base_x + self.monster_name_area_offset[0]
+        y1 = base_y + self.monster_name_area_offset[1]
+        x2 = base_x + self.monster_name_area_offset[2]
+        y2 = base_y + self.monster_name_area_offset[3]
+        
+        dynamic_area = (x1, y1, x2, y2)
 
-        # 检查是否为目标怪物
+        # 步骤4: 在动态计算出的区域内进行OCR
+        recognized_text = self.dm.ocr_ex(
+            dynamic_area[0],
+            dynamic_area[1],
+            dynamic_area[2],
+            dynamic_area[3],
+            self.monster_name_color,
+            0.9
+        )
+
+        if not recognized_text:
+            logging.info(f"在区域 {dynamic_area} 未能识别到怪物名称。")
+            return is_target, is_boss
+
+        logging.info(f"在区域 {dynamic_area} 识别到怪物名称: {recognized_text}")
+
+        # 步骤5: 检查是否为目标怪物或BOSS
         for name in self.target_monsters:
             if name in recognized_text:
                 logging.info(f"确认为目标怪物: {name}")
                 is_target = True
-                break  # 找到匹配项后即可退出循环
+                break
 
-        # 检查是否为BOSS
         for name in self.boss_monsters:
             if name in recognized_text:
                 logging.info(f"确认为BOSS: {name}")
                 is_boss = True
-                break  # 找到匹配项后即可退出循环
+                break
         
         if not is_target:
             logging.info("当前目标不是需要攻击的怪物。")
