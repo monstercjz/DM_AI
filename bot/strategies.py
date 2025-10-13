@@ -54,7 +54,8 @@ class BaseStrategy:
         """从 config.ini 加载所有游戏相关的设置。"""
         s = settings
         gs = 'GameSettings'
-        self.target_monster_names = s.get_list(gs, 'target_monster_names')
+        self.target_monsters = s.get_list(gs, 'target_monsters', fallback=[])
+        self.boss_monsters = s.get_list(gs, 'boss_monsters', fallback=[])
         self.monster_name_area = s.get_tuple_int(gs, 'monster_name_area')
         self.monster_name_color = s.get(gs, 'monster_name_color')
 
@@ -205,17 +206,39 @@ class BaseStrategy:
         pass
 
     def is_target_monster(self):
-        """判断当前目标是否是需要攻击的怪物 (由配置驱动)。"""
+        """
+        判断当前目标是否是需要攻击的怪物，并检查它是否为BOSS。
+        返回一个元组 (is_target, is_boss)。
+        """
+        is_target = False
+        is_boss = False
         recognized_text = self.dm.ocr_ex(
             self.monster_name_area, self.monster_name_color, 0.9)
-        if recognized_text:
-            logging.info(f"识别到怪物名称: {recognized_text}")
-            for name in self.target_monster_names:
-                if name in recognized_text:
-                    logging.info(f"确认为目标怪物: {name}")
-                    return True
-        logging.info("当前目标不是需要攻击的怪物。")
-        return False
+
+        if not recognized_text:
+            logging.info("未能识别到怪物名称。")
+            return is_target, is_boss
+
+        logging.info(f"识别到怪物名称: {recognized_text}")
+
+        # 检查是否为目标怪物
+        for name in self.target_monsters:
+            if name in recognized_text:
+                logging.info(f"确认为目标怪物: {name}")
+                is_target = True
+                break  # 找到匹配项后即可退出循环
+
+        # 检查是否为BOSS
+        for name in self.boss_monsters:
+            if name in recognized_text:
+                logging.info(f"确认为BOSS: {name}")
+                is_boss = True
+                break  # 找到匹配项后即可退出循环
+        
+        if not is_target:
+            logging.info("当前目标不是需要攻击的怪物。")
+
+        return is_target, is_boss
 
     def is_monster_dead(self):
         """
@@ -778,7 +801,7 @@ class BaseStrategy:
                 # 步骤1.3: 判断选择结果
                 # 4.1 是否是目标怪物
                 if (self.target_monster_check_enabled and
-                        not self.is_target_monster()):
+                        not self.is_target_monster()[0]):
                     logging.info("非目标怪物，重新选择。")
                     last_action_success = False
                     # humanizer.wait: 发现选错怪后的反应
@@ -795,8 +818,7 @@ class BaseStrategy:
                 last_action_success = True
                 
                 # humanizer.wait: 确认目标，并根据目标信息更新游戏状态
-                monster_name = self.get_monster_name()  # 假设有这个方法
-                is_boss = "Boss" in monster_name  # 简单的判断逻辑
+                is_target, is_boss = self.is_target_monster()
                 new_game_state = "boss_fight" if is_boss else "normal_combat"
                 command = self.humanizer.wait(
                     success=True,
@@ -950,15 +972,6 @@ class BaseStrategy:
             # 可以在这里根据 command 的内容决定是普通攻击还是使用技能
             # 例如: if command.get('action') == 'use_skill_Q': self.use_skill_q()
             self.normal_attack()
-
-    def get_monster_name(self) -> str:
-        """
-        获取当前目标怪物的名称（占位符）。
-        您需要根据实际情况实现此方法，例如通过OCR识别怪物名称。
-        """
-        # TODO: 实现真正的怪物名称识别逻辑
-        logging.debug("调用 get_monster_name 占位符方法。")
-        return "普通怪物"
 
     def _get_next_random_interval(
             self, base_interval, sigma_factor=0.25, min_interval=0.3,
