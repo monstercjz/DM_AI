@@ -50,6 +50,14 @@ class BaseStrategy:
         self._cached_bottom_left = None
         self._cached_bottom_left_fingerprint = None
 
+    def humanized_sleep(self, duration: float):
+        """
+        执行一个带有人性化四舍五入的延迟。
+        """
+        rounded_duration = round(duration, random.randint(2, 3))
+        time.sleep(rounded_duration)
+        logging.debug(f"执行人性化等待: {rounded_duration:.2f}s")
+
     def _load_game_settings(self):
         """从 config.ini 加载所有游戏相关的设置。"""
         s = settings
@@ -375,7 +383,7 @@ class BaseStrategy:
         if health_color.lower() != self.player_health_full_color.lower():
             self.dm.key_press_str(self.health_potion_key)
             logging.info(f"血量不足，按下 '{self.health_potion_key}' 补充。")
-            time.sleep(0.5)
+            self.humanized_sleep(0.5)
 
         # 检查蓝量
         mana_color = self.dm.get_color(
@@ -383,7 +391,7 @@ class BaseStrategy:
         if mana_color.lower() != self.player_mana_full_color.lower():
             self.dm.key_press_str(self.mana_potion_key)
             logging.info(f"蓝量不足，按下 '{self.mana_potion_key}' 补充。")
-            time.sleep(0.5)
+            self.humanized_sleep(0.5)
 
     def _get_single_bar_health(self, base_x, base_y, y_offset=0):
         """
@@ -1033,7 +1041,8 @@ class BaseStrategy:
         if max_interval is not None:
             delay = min(delay, max_interval)
             
-        return delay
+        # 对最终延迟进行四舍五入，模拟人类行为的“模糊”精度
+        return round(delay, random.randint(2, 3))
 
     def _execute_action(self, action: str, params: dict):
         """
@@ -1043,7 +1052,7 @@ class BaseStrategy:
         if action == 'wait':
             duration = params.get('duration', 1.0)
             logging.info(f"--> 等待: {duration:.2f} 秒")
-            time.sleep(duration)
+            self.humanized_sleep(duration)
 
         elif action == 'random_click_nearby':
             x, y = self.dm.get_cursor_pos()
@@ -1056,7 +1065,7 @@ class BaseStrategy:
                 base_interval=0.3, sigma_factor=0.2,
                 min_interval=0.2, max_interval=0.4
             )
-            time.sleep(delay)
+            self.humanized_sleep(delay)
             self.dm.left_click()
 
         elif action == 'extra_attack_press':
@@ -1070,7 +1079,7 @@ class BaseStrategy:
                     min_interval=0.1, max_interval=0.3
                 )
                 logging.info(f"--> 等待 {delay} 秒")
-                time.sleep(delay)
+                self.humanized_sleep(delay)
 
         elif action == 'select_monster':
             logging.info("--> 重新选择怪物")
@@ -1080,7 +1089,7 @@ class BaseStrategy:
                 base_interval=0.3, sigma_factor=0.3,
                 min_interval=0.2, max_interval=0.6
             )
-            time.sleep(delay)
+            self.humanized_sleep(delay)
 
         else:
             logging.error(f"未知的动作指令: {action}")
@@ -1113,7 +1122,7 @@ class BaseStrategy:
                     base_interval=1.0, sigma_factor=0.3, min_interval=0.3,
                     max_interval=random.uniform(1.5, 2.5)  # 上限也是随机的
                 )
-            self._execute_action('wait', {'duration': duration_value})
+            self.humanized_sleep(duration_value)
 
         elif action_name == 'random_click_nearby':
             self._execute_action('random_click_nearby', {})

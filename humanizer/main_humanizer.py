@@ -150,6 +150,7 @@ class HumanizedRandomizer:
         # 4. 状态更新：更新心理和生理状态
         self.state.update_psychology(success, task_type)
         self.state.update_physiology()
+        self.state.update_impulse()  # 更新冲动/分心值
 
         # 4. 心智模型决策: 失败后的特殊反应
         if not success:

@@ -103,3 +103,49 @@ class MindsetAdvisor:
                 *self.config.long_delays.emote_after_kill_duration)
             return "spam_emote", duration
         return None, 0.0
+
+    def get_delay_parameters(self, state: HumanState) -> tuple[float, float]:
+        """
+        根据当前状态计算下一次动作延迟的正态分布参数 (mu, sigma)。
+        这是将状态转化为行为节奏的核心。
+        Args:
+            state (HumanState): 当前的虚拟人格状态。
+        Returns:
+            tuple[float, float]: (mu, sigma) for gaussian_delay.
+        """
+        # 1. 基础延迟由 'decision_celerity' (决策迅捷度) 和 'motor_skill' (运动技能) 决定
+        base_mu = (0.4 - (state.decision_celerity * 0.1) -
+                   (state.motor_skill * 0.1))
+        base_sigma = 0.15 - (state.motor_skill * 0.05)
+
+        # 2. 状态影响
+        # 疲劳会显著增加延迟和不稳定性
+        fatigue_effect_mu = state.fatigue * 0.5
+        fatigue_effect_sigma = state.fatigue * 0.2
+        # 专注度低会增加延迟和不稳定性
+        focus_effect_mu = (1 - state.focus) * 0.3
+        focus_effect_sigma = (1 - state.focus) * 0.15
+
+        # 3. 情绪影响
+        emotion_mu_mod = 0.0
+        emotion_sigma_mod = 0.0
+        if state.emotion_state == 'frustrated':
+            emotion_mu_mod = 0.2  # 沮丧时动作变慢
+            emotion_sigma_mod = 0.1
+        elif state.emotion_state == 'excited':
+            emotion_mu_mod = -0.1  # 兴奋时动作变快
+            emotion_sigma_mod = 0.05
+        elif state.emotion_state == 'impatient':
+            emotion_mu_mod = -0.15  # 不耐烦时动作更快
+            emotion_sigma_mod = 0.1  # 但也更不稳定
+
+        # 4. 综合计算
+        mu = base_mu + fatigue_effect_mu + focus_effect_mu + emotion_mu_mod
+        sigma = (base_sigma + fatigue_effect_sigma +
+                 focus_effect_sigma + emotion_sigma_mod)
+
+        # 确保参数在合理范围内
+        mu = max(0.15, mu)
+        sigma = max(0.05, sigma)
+
+        return mu, sigma

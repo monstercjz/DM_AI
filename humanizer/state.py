@@ -35,6 +35,7 @@ class HumanState:
         circadian_rhythm_debuff (float): 昼夜节律导致的减益因子，影响能量和失误率。
         action_count (int): 总行动次数。
         action_count_in_task (int): 当前任务中的行动次数。
+        impulse_value (float): 冲动值 [0, 1]，用于触发非线性的习惯和噪音。
     """
     def __init__(self, config: HumanizerConfig, avg_rhythm_ms: int):
         self.config = config
@@ -87,6 +88,23 @@ class HumanState:
         # --- 行为计数器 ---
         self.action_count = 0  # 总行动次数
         self.action_count_in_task = 0  # 当前任务中的行动次数
+        self.impulse_value = 0.0  # 冲动值
+
+    def update_impulse(self):
+        """
+        使用三角函数的叠加来模拟一个缓慢、非线性的冲动/分心值波动。
+        """
+        # 引入一个与时间相关的缓慢波动，模拟注意力的自然起伏
+        t = time.time() / 10.0  # 减慢时间尺度
+        # 叠加不同频率的正弦波来创造更复杂的波动
+        wave1 = 0.5 * (math.sin(t * 0.1) + 1)  # 慢波
+        wave2 = 0.25 * (math.sin(t * 0.37) + 1)  # 中波
+        wave3 = 0.1 * (math.sin(t * 0.81) + 1)  # 快波
+        
+        # 综合波动，并加入一点随机性
+        self.impulse_value = (wave1 + wave2 + wave3) / 0.85
+        self.impulse_value = max(
+            0, min(1, self.impulse_value + random.uniform(-0.05, 0.05)))
 
     def update_physiology(self):
         """
@@ -142,8 +160,11 @@ class HumanState:
             success (bool): 上一个操作是否成功。
             task_type (str): 当前执行的任务类型。
         """
-        self.patience = min(1.0, self.patience + self.patience_recovery)
-        self.focus = max(0.1, self.focus - self.focus_decay)
+        # 使用 lerp (线性插值) 的概念来平滑状态变化
+        lerp_factor = 0.1  # 每次更新向目标值移动10%
+
+        target_patience = self.patience + self.patience_recovery
+        target_focus = self.focus - self.focus_decay
 
         # 心理坚韧度越高(接近1.0)，debuff因子越小，耐心和专注度损失越少
         fortitude_debuff_factor = 1.2 - self.mental_fortitude
@@ -151,9 +172,8 @@ class HumanState:
         if success:
             self.consecutive_successes += 1
             self.consecutive_failures = 0
-            self.focus = min(1.0, self.focus + random.uniform(0.015, 0.035))
-            self.patience = min(
-                1.0, self.patience + random.uniform(0.01, 0.025))
+            target_focus += random.uniform(0.015, 0.035)
+            target_patience += random.uniform(0.01, 0.025)
             # 成功时，技能等级提升更明显，且与运动技能相关
             skill_gain = random.uniform(0.005, 0.02) * (1 + self.motor_skill)
             self.skill_level = min(0.95, self.skill_level + skill_gain)
@@ -168,12 +188,20 @@ class HumanState:
                              fortitude_debuff_factor)
             focus_loss = (random.uniform(0.04, 0.07) *
                           fortitude_debuff_factor)
-            self.patience = max(0.0, self.patience - patience_loss)
-            self.focus = max(0.1, self.focus - focus_loss)
+            target_patience -= patience_loss
+            target_focus -= focus_loss
             
             if self.fatigue > 0.7 and random.random() < 0.3:
                 skill_loss = random.uniform(0.01, 0.03)
                 self.skill_level = max(0.0, self.skill_level - skill_loss)
+        
+        # 应用平滑更新
+        self.patience = max(
+            0.0, min(1.0, self.patience + lerp_factor *
+                     (target_patience - self.patience)))
+        self.focus = max(
+            0.1, min(1.0, self.focus + lerp_factor *
+                     (target_focus - self.focus)))
 
         self.emotion_inertia -= 1
         if self.emotion_inertia > 0:

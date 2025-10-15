@@ -2,9 +2,25 @@
 
 import logging
 import random
+import numpy as np
 from typing import Dict, Optional
 
 from .state import HumanState
+
+
+def gaussian_delay(mu: float, sigma: float, min_val: float = 0.05) -> float:
+    """
+    生成一个符合正态分布的延迟时间。
+    mu: 均值 (期望的平均延迟)
+    sigma: 标准差 (延迟的波动性)
+    min_val: 最小延迟，防止出现负数或过小的值
+    """
+    # 生成原始延迟值
+    raw_delay = np.random.normal(mu, sigma)
+    # 确保不低于最小值
+    clamped_delay = max(min_val, raw_delay)
+    # 对最终结果进行四舍五入，模拟人类行为的“模糊”精度
+    return round(clamped_delay, random.randint(2, 3))
 
 
 class FollowUpActionProvider:
@@ -19,6 +35,11 @@ class FollowUpActionProvider:
         """
         根据唯一的决策路径获取后续动作。
         """
+        # 全局噪音：当"冲动值"超过阈值时，触发一个微小的、无意义的动作
+        # 冲动值很高时，有30%概率触发
+        if state.impulse_value > 0.95 and random.random() < 0.3:
+            return self._handle_idle_noise(state)
+
         # 决策路径以 task_type 为主
         action_handlers = {
             "clearing_mobs": self._handle_clearing_mobs,
@@ -55,7 +76,7 @@ class FollowUpActionProvider:
                     'type': 'mistake',
                     'action': 'wait',
                     'params': {
-                        'duration': random.uniform(0.3, 0.8),
+                        'duration': gaussian_delay(0.5, 0.15),
                         'reason': 'target_switch_hesitation'
                     }
                 }
@@ -94,7 +115,7 @@ class FollowUpActionProvider:
                 'type': 'mistake',
                 'action': 'wait',
                 'params': {
-                    'duration': random.uniform(1.0, 10.0),
+                    'duration': gaussian_delay(4.5, 2.5, min_val=1.0),
                     'reason': 'generic_long_pause'
                 }
             }
@@ -113,7 +134,7 @@ class FollowUpActionProvider:
                 'type': 'habit',
                 'action': 'wait',
                 'params': {
-                    'duration': random.uniform(0.15, 0.5),
+                    'duration': gaussian_delay(0.3, 0.1),
                     'reason': 'selection_hesitation'
                 }
             }
@@ -295,6 +316,29 @@ class FollowUpActionProvider:
         logging.debug("FollowUpActionProvider: 未返回动作。")
         return None
 
+    def _handle_idle_noise(self, state: HumanState) -> Optional[Dict]:
+        """生成微小的、无意义的噪音动作，模仿人类的下意识行为。"""
+        noise_type = random.choice(["mouse_jiggle", "key_tap"])
+
+        if noise_type == "mouse_jiggle":
+            return {
+                'type': 'habit',
+                'action': 'tiny_mouse_move',
+                'params': {'reason': 'idle_noise_jiggle'}
+            }
+        
+        if noise_type == "key_tap":
+            # 模拟快速按下并释放一个无关紧要的键
+            return {
+                'type': 'habit',
+                'action': 'quick_key_press',
+                'params': {
+                    'key': random.choice(['shift', 'ctrl', 'alt']),
+                    'reason': 'idle_noise_key_tap'
+                }
+            }
+        return None
+
     def _handle_monster_killed(self, state: HumanState) -> Optional[Dict]:
         """
         对应注释: 怪物死亡，game_state变成"loot_opportunity", game_context为"boss_dead"。
@@ -306,7 +350,7 @@ class FollowUpActionProvider:
                 'type': 'habit',
                 'action': 'wait',
                 'params': {
-                    'duration': random.uniform(0.2, 0.6),
+                    'duration': gaussian_delay(0.4, 0.1),
                     'reason': 'post_combat_loot_check_pause'
                 }
             }
