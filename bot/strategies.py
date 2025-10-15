@@ -796,7 +796,8 @@ class BaseStrategy:
                 game_state=current_game_state,
                 game_context=game_context
             )
-            self._handle_humanizer_command(command)
+            if command:
+                self._handle_humanizer_command(command)
 
             # 步骤1: 检查是否应该进行选怪
             if self.should_perform_monster_selection():
@@ -810,7 +811,8 @@ class BaseStrategy:
                     task_type="select_monster",
                     game_state=current_game_state
                 )
-                self._handle_humanizer_command(command)
+                if command:
+                    self._handle_humanizer_command(command)
 
                 # 步骤1.2: 选择怪物
                 logging.info("开始选择怪物...")
@@ -822,7 +824,8 @@ class BaseStrategy:
                     task_type="select_monster",
                     game_state=current_game_state
                 )
-                self._handle_humanizer_command(command)
+                if command:
+                    self._handle_humanizer_command(command)
 
                 # 步骤1.3: 判断选择结果
                 # 4.1 是否是目标怪物
@@ -837,7 +840,8 @@ class BaseStrategy:
                         game_state=current_game_state,
                         game_context={"reason": "not_target"}
                     )
-                    self._handle_humanizer_command(command)
+                    if command:
+                        self._handle_humanizer_command(command)
                     continue
                 
                 # 如果成功选择了目标怪物，则认为操作成功
@@ -851,7 +855,8 @@ class BaseStrategy:
                     task_type="target_confirm",
                     game_state=new_game_state
                 )
-                self._handle_humanizer_command(command)
+                if command:
+                    self._handle_humanizer_command(command)
                 current_game_state = new_game_state  # 更新当前循环的游戏状态
             else:
                 # 如果不应该选怪，则认为本次操作失败，并等待
@@ -881,7 +886,8 @@ class BaseStrategy:
                     game_state=current_game_state,
                     game_context={"reason": "not_owned"}
                 )
-                self._handle_humanizer_command(command)
+                if command:
+                    self._handle_humanizer_command(command)
                 continue
 
             # 4.3 备用存活检查
@@ -899,7 +905,8 @@ class BaseStrategy:
                     game_state=current_game_state,
                     game_context={"reason": "already_dead"}
                 )
-                self._handle_humanizer_command(command)
+                if command:
+                    self._handle_humanizer_command(command)
                 continue
 
             # 如果所有检查都通过，说明成功选中目标
@@ -1062,6 +1069,7 @@ class BaseStrategy:
                     base_interval=0.15, sigma_factor=0.3,
                     min_interval=0.1, max_interval=0.3
                 )
+                logging.info(f"--> 等待 {delay} 秒")
                 time.sleep(delay)
 
         elif action == 'select_monster':
@@ -1085,7 +1093,8 @@ class BaseStrategy:
             return
 
         action_name = command.get('action')
-        reason = command.get('reason', 'N/A')
+        params = command.get('params', {})
+        reason = params.get('reason', 'N/A')
         cmd_type = command.get('type', 'unknown').upper()
 
         logging.warning(
@@ -1094,9 +1103,9 @@ class BaseStrategy:
 
         # --- 指令解析与动作分派 ---
         if action_name == 'wait':
-            # 如果 command.get('duration') 为 None，则使用
+            # 如果 params.get('duration') 为 None，则使用
             # _get_next_random_interval 生成
-            duration_value = command.get('duration')
+            duration_value = params.get('duration')
             if duration_value is None:
                 # 使用 _get_next_random_interval 生成随机等待时间
                 # 基础间隔设为 1.0 秒，标准差系数 0.3，最小 0.3 秒，最大 2.0 秒
@@ -1116,7 +1125,7 @@ class BaseStrategy:
 
         elif action_name == 'extra_attack_press':
             self._execute_action(
-                'extra_attack_press', {'presses': command.get('presses')}
+                'extra_attack_press', {'presses': params.get('presses')}
             )
 
         elif action_name == 'accidental_select_monster':

@@ -181,19 +181,19 @@ class HumanizedRandomizer:
         self._print_status_log(delay, delay_type)
 
         # 8. 失误决策：判断是否发生操作失误
-        risk_adj = self.mindset.get_risk_adjustment(self.game_state)
-        mistake_prob = self.engine.get_mistake_probability(
-            self.state, self.game_state, task_type)
-        if random.random() < mistake_prob * risk_adj:
-            follow_up_action = self.engine.decide_follow_up_action(
-                self.state, task_type, game_context
+        
+        follow_up_action = self.engine.decide_follow_up_action(
+            self.state, task_type, game_context
+        )
+        if follow_up_action:
+            print(
+                # f"[Engine] 触发后续动作！(概率: {mistake_prob:.2%}, "
+                f"指令: {follow_up_action})"
             )
-            if follow_up_action:
-                print(
-                    f"[Engine] 触发后续动作！(概率: {mistake_prob:.2%}, "
-                    f"指令: {follow_up_action})"
-                )
-                return follow_up_action
+            return follow_up_action
+        else:
+            # 如果没有后续动作，则不返回任何内容，让主循环继续
+            return None
     
         # 9. 个人习惯：检查并触发个性化习惯动作
         habit_action, habit_duration = self.mindset.get_habitual_action(
@@ -210,11 +210,15 @@ class HumanizedRandomizer:
 
         # 返回包含所有延迟信息的字典
         return {
+            'type': 'default',
             'action': 'wait',
-            'duration': delay + hold_duration,  # 添加 duration 字段
-            'think_delay': delay,
-            'hold_duration': hold_duration,
-            'delay_type': delay_type
+            'params': {
+                'duration': delay + hold_duration,
+                'think_delay': delay,
+                'hold_duration': hold_duration,
+                'delay_type': delay_type,
+                'reason': delay_type
+            }
         }
 
 
