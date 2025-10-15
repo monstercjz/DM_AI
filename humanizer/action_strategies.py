@@ -37,7 +37,10 @@ class FollowUpActionProvider:
         """
         # 全局噪音：当"冲动值"超过阈值时，触发一个微小的、无意义的动作
         # 冲动值很高时，有30%概率触发
-        if state.impulse_value > 0.95 and random.random() < 0.3:
+        is_impulsive = state.impulse_value > 0.95 and random.random() < 0.3
+        is_not_decision_task = task_type != "attack_decision"
+
+        if is_impulsive and is_not_decision_task:
             return self._handle_idle_noise(state)
 
         # 决策路径以 task_type 为主
@@ -53,6 +56,7 @@ class FollowUpActionProvider:
             "health_stuck": self._handle_health_stuck,
             "attack_loop": self._handle_attack_loop,
             "monster_killed": self._handle_monster_killed,
+            "attack_decision": self._handle_attack_decision,
         }
         handler = action_handlers.get(task_type, self._handle_generic_mistake)
         return handler(state)
@@ -301,7 +305,8 @@ class FollowUpActionProvider:
         """
         # 模拟常规攻击中的节奏变化，可能会有额外的攻击冲动
         # 紧迫感越高，越可能连击
-        trigger_chance = state.urgency * 0.2
+        # 增加一个基础触发概率，让行为更多样
+        trigger_chance = 0.05 + state.urgency * 0.25
         if random.random() < trigger_chance:
             result = {
                 'type': 'habit',
@@ -313,6 +318,57 @@ class FollowUpActionProvider:
             }
             logging.debug(f"FollowUpActionProvider: 返回 {result}")
             return result
+        logging.debug("FollowUpActionProvider: 未返回动作。")
+        return None
+
+    def _handle_attack_decision(self, state: HumanState) -> Optional[Dict]:
+        """
+        处理攻击决策之间的停顿，模拟真人的“呼吸感”。
+        """
+        # 专注度高、不疲劳的时候，有较高概率出现自然的攻击间歇
+        base_chance = 0.80  # 进一步提高触发概率
+        focus_bonus = state.focus * 0.1
+        fatigue_penalty = state.fatigue * 0.2
+        trigger_chance = base_chance + focus_bonus - fatigue_penalty
+
+        roll = random.random()
+        if roll < trigger_chance:
+            # 12% 的概率触发一次长的“失神”停顿
+            if random.random() < 0.12:
+                result = {
+                    'type': 'mistake',
+                    'action': 'wait',
+                    'params': {
+                        'duration': gaussian_delay(3.5, 0.7, min_val=2.5),
+                        # 增加平均时长和波动
+                        'reason': 'distracted_pause'
+                    }
+                }
+                logging.debug(f"FollowUpActionProvider: 返回 {result}")
+                return result
+            # 68% 的概率是常规等待 (调整比例以适应新的失神概率)
+            elif random.random() < 0.68:
+                result = {
+                    'type': 'habit',
+                    'action': 'wait',
+                    'params': {
+                        'duration': gaussian_delay(0.8, 0.3, min_val=0.3),
+                        # 增加平均时长和波动
+                        'reason': 'natural_attack_pause'
+                    }
+                }
+                logging.debug(f"FollowUpActionProvider: 返回 {result}")
+                return result
+            # 20% 的概率是微小移动 (调整比例以适应新的失神概率)
+            else:
+                result = {
+                    'type': 'habit',
+                    'action': 'tiny_mouse_move',
+                    'params': {'reason': 'pre_attack_adjustment'}
+                }
+                logging.debug(f"FollowUpActionProvider: 返回 {result}")
+                return result
+
         logging.debug("FollowUpActionProvider: 未返回动作。")
         return None
 

@@ -31,10 +31,10 @@ class BaseStrategy:
             'Humanization', 'avg_rhythm_ms', fallback=800
         )
         player_profile = settings.get(
-            'Humanization', 'player_profile', fallback='default'
+            'Humanization', 'player_profile', fallback='pro_gamer'
         )
         initial_game_state = settings.get(
-            'Humanization', 'initial_game_state', fallback='idle'
+            'Humanization', 'initial_game_state', fallback='boss_fight'
         )
         self.humanizer = HumanizedRandomizer(
             avg_rhythm_ms=avg_rhythm_ms,
@@ -1076,7 +1076,7 @@ class BaseStrategy:
                 # 使用正态分布随机延迟
                 delay = self._get_next_random_interval(
                     base_interval=0.15, sigma_factor=0.3,
-                    min_interval=0.1, max_interval=0.3
+                    min_interval=0.1, max_interval=0.8
                 )
                 logging.info(f"--> 等待 {delay} 秒")
                 self.humanized_sleep(delay)
