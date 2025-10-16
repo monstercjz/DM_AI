@@ -106,6 +106,7 @@ class MindsetAdvisor:
 
     def get_delay_parameters(self, state: HumanState) -> tuple[float, float]:
         """
+        本方法已经废弃
         根据当前状态计算下一次动作延迟的正态分布参数 (mu, sigma)。
         这是将状态转化为行为节奏的核心。
         Args:

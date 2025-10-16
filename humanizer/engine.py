@@ -5,7 +5,10 @@ import time
 from typing import Dict
 from .state import HumanState
 from .human_config import HumanizerConfig
-from .mindset import MindsetAdvisor
+from .strategies import (
+    CalmDelayStrategy, ExcitedDelayStrategy, FrustratedDelayStrategy,
+    ImpatientDelayStrategy, CrisisDelayStrategy, DelayStrategy
+)
 from .action_strategies import FollowUpActionProvider, gaussian_delay
 
 
@@ -22,7 +25,13 @@ class BehaviorEngine:
     def __init__(self, config: HumanizerConfig):
         self.config = config
         self.exploration_rate = 0.002
-        self.mindset_advisor = MindsetAdvisor(config)
+        self.delay_strategies: Dict[str, DelayStrategy] = {
+            'calm': CalmDelayStrategy(),
+            'excited': ExcitedDelayStrategy(),
+            'frustrated': FrustratedDelayStrategy(),
+            'impatient': ImpatientDelayStrategy(),
+            'crisis': CrisisDelayStrategy(),
+        }
         self.action_provider = FollowUpActionProvider()
 
     def decide_macro_behavior(
@@ -62,42 +71,66 @@ class BehaviorEngine:
         task_type: str, force_explore: bool = False
     ) -> tuple[float, str]:
         """
-        决策总延迟。新的简化逻辑：
-        1. 从MindsetAdvisor获取延迟的核心参数(mu, sigma)。
-        2. 使用gaussian_delay生成延迟。
-        3. 应用指数平滑来模拟行为的连续性。
+        决策总延迟，由思考延迟和执行延迟构成。
+        Args:
+            state (HumanState): 当前的虚拟人格状态。
+            game_state (str): 当前游戏状态，例如 "idle", "combat", "crisis"。
+            task_type (str): 当前执行的任务类型。
+            force_explore (bool): 是否强制进行探索性思考。
+        Returns:
+            tuple[float, str]: 决策出的总延迟时间（秒）和延迟类型描述。
         """
-        delay_type = "Normal"
-        # 探索性长延迟
+        # 1. 决策思考延迟
+        # 探索模式或随机触发探索行为
         if force_explore or random.random() < self.exploration_rate:
-            mu, sigma = 10.0, 4.0  # 探索性思考，平均10秒，波动较大
+            avg_duration = (
+                self.config.long_delays.exploratory_thinking_avg_duration)
+            thinking_delay = random.expovariate(1.0 / avg_duration)
             delay_type = "Exploratory"
         else:
-            # 从MindsetAdvisor获取由当前状态决定的延迟参数
-            mu, sigma = self.mindset_advisor.get_delay_parameters(state)
+            # 根据紧迫感计算基础思考延迟
+            base_thinking_delay = 1.5 / state.urgency
+            
+            # 根据决策迅捷度调整延迟
+            celerity_multiplier = 1.0 - (state.decision_celerity * 0.3)
+            
+            # 根据任务熟悉度调整延迟：每熟悉一次减少5%延迟，最多减少50%
+            familiarity = state.config.cognition.task_familiarity.get(
+                task_type, 0)
+            familiarity_bonus = 1.0 - min(0.5, familiarity * 0.05)
+            adjusted_base_delay = (
+                base_thinking_delay * celerity_multiplier * familiarity_bonus)
 
-        # 生成符合当前状态的延迟
-        raw_delay = gaussian_delay(mu, sigma)
+            # 未来扩展：从外部传入技能冷却等游戏上下文
+            context = {
+                'base_thinking_delay': adjusted_base_delay,
+                # 'skill_on_cooldown': game_context.get(
+                #    'skill_Q_cooldown', False)
+            }
+            
+            # 根据情绪选择延迟策略 (game_state不再直接决定策略)
+            strategy = self.delay_strategies.get(
+                state.emotion_state, self.delay_strategies['calm'])
 
-        # 使用指数平滑更新last_delay，避免延迟剧烈跳变，模拟人类节奏的惯性
-        state.last_delay = 0.7 * raw_delay + 0.3 * state.last_delay
-        
-        # 最终延迟，在平滑后的基础上再增加一次小幅度的随机抖动
-        final_delay = gaussian_delay(state.last_delay, state.last_delay * 0.1)
+            # 计算思考延迟
+            thinking_delay, delay_type = strategy.calculate_thinking_delay(
+                state, context, task_type)
 
-        # 根据情绪状态附加延迟类型描述
-        if (state.emotion_state == 'excited' or
-                state.emotion_state == 'impatient'):
-            delay_type = "Fast & Smooth" if sigma < 0.1 else "Unstable"
-        elif state.emotion_state == 'frustrated':
-            delay_type = "Long Pause"
-        else:  # calm
-            delay_type = "Stable"
+        # 2. 决策执行延迟
+        # 根据运动技能计算执行惩罚
+        execution_penalty = (1.0 - state.motor_skill) * 0.2
+        execution_delay = random.uniform(0.02, 0.05) + execution_penalty
 
+        # 3. 合并并添加随机化
+        raw_total_delay = thinking_delay + execution_delay
+        # 使用指数平滑更新last_delay，避免误差累积
+        state.last_delay = 0.7 * raw_total_delay + 0.3 * state.last_delay
+        # 最终延迟，加入正态分布随机性
+        final_delay = random.normalvariate(
+            state.last_delay, state.last_delay * 0.2)
         # 对最终延迟进行四舍五入，模拟人类行为的“模糊”精度，保留2-3位小数
         rounded_delay = round(final_delay, random.randint(2, 3))
-
-        return max(0.1, rounded_delay), delay_type
+        return max(0.02, rounded_delay), delay_type
 
     def get_mistake_probability(
         self, state: HumanState, game_state: str, task_type: str
